@@ -2,9 +2,11 @@
 #include <core/plugin.h>
 #include <core/service_registry.h>
 #include <core/event_bus.h>
+#include <core/logging.h>
 #include <iostream>
 #include <vector>
 #include <unordered_map>
+#include <algorithm>
 
 namespace core {
 
@@ -31,36 +33,53 @@ void EventBus::clear(const std::string& topic) {
   if (impl_) impl_->handlers.erase(topic);
 }
 
-// ---- Application：加载并运行所有已注册插件 ----
+// ---- Application：两阶段加载插件 ----
 class Application {
 public:
   int run() {
-    std::cout << "App v" << appVersion() << " (" << gitCommitHash() << ")\n";
+    CORE_LOG_INFO(std::string("App v") + appVersion() + " (" + gitCommitHash() + ")");
+
     ServiceRegistry registry;
     EventBus bus;
     registry.registerService<EventBus>("core.event_bus", std::make_unique<EventBus>());
 
     auto names = PluginRegistry::instance().names();
-    std::cout << "Registered plugins: " << names.size() << "\n";
+    CORE_LOG_INFO("Registered plugins: " + std::to_string(names.size()));
 
-    std::vector<std::unique_ptr<IPlugin>> plugins;
-    for (const auto& name : names) {
-      PluginRegistry::instance().setCurrentPlugin(name);  // 崩溃定位用
+    // 阶段 1：基础服务插件（logging 最先，其他插件 initialize 时才能拿到日志）
+    // 阶段 2：其余插件
+    auto loadOne = [&](const std::string& name) {
+      PluginRegistry::instance().setCurrentPlugin(name);  // 崩溃/日志上下文
       auto plugin = PluginRegistry::instance().create(name);
-      if (!plugin) continue;
+      if (!plugin) return;
       if (plugin->initialize(registry)) {
-        std::cout << "  [OK] " << plugin->info().name << " v" << plugin->info().version << "\n";
-        plugins.push_back(std::move(plugin));
+        CORE_LOG_INFO("plugin loaded: " + plugin->info().name +
+                      " v" + plugin->info().version);
+        plugins_.push_back(std::move(plugin));
       } else {
-        std::cout << "  [FAIL] " << name << "\n";
+        // 关键：即便日志插件没加载，这行也会由 core 内置 sink 输出
+        CORE_LOG_ERROR("plugin initialize failed: " + name);
       }
+    };
+
+    // 基础服务层优先：logging 排最前
+    const std::vector<std::string> fundamental{"logging"};
+    for (const auto& name : fundamental) {
+      auto it = std::find(names.begin(), names.end(), name);
+      if (it != names.end()) { loadOne(name); names.erase(it); }
     }
+    for (const auto& name : names) loadOne(name);
 
     bus.publish("app.ready", "started");
 
-    for (auto& plugin : plugins) plugin->shutdown();
+    // 逆序关闭；先关业务插件，最后关日志插件（日志要活到最后）
+    for (auto it = plugins_.rbegin(); it != plugins_.rend(); ++it)
+      (*it)->shutdown();
     return 0;
   }
+
+private:
+  std::vector<std::unique_ptr<IPlugin>> plugins_;
 };
 
 } // namespace core

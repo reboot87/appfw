@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>core 需要日志但日志在插件里：启动期日志方案</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 问题本质</a>
+  <a href="#s1">1. 两条通道 + 注入点</a>
+  <a href="#s2">2. 关键代码</a>
+  <a href="#s3">3. 加载顺序</a>
+  <a href="#s4">4. 为什么成立</a>
+  <a href="#s5">5. 方案对比</a>
+  <a href="#s6">6. 落地检查清单</a>
+  <a href="#s7">7. 脚手架落地</a>
+  <a href="#s8">8. 一句话总结</a>
+</nav>
+<main>
+
+<h1>core 需要日志，但日志实现在插件里</h1>
+<p class="subtitle">困境：core 要记录"插件加载失败"，但日志是基础服务插件提供的；而插件加载失败时，日志插件可能还没加载、甚至它自己就是失败的那个。</p>
+
+<h2 id="s0">0. 问题本质：两个循环依赖</h2>
+<table>
+<tr><th>循环</th><th>表现</th></tr>
+<tr><td>时序循环</td><td>core 写日志时，日志插件可能尚未加载</td></tr>
+<tr><td>依赖循环</td><td>插件 initialize 要用日志；日志插件的 initialize 也可能要记日志</td></tr>
+</table>
+<div class="warn"><b>错误做法</b>：让 core 通过 <code>registry.acquire&lt;ILogger&gt;()</code> 拿日志。拿不到时怎么办？用空对象吞掉错误？那插件加载失败的日志就永远丢失了——而这是你最需要日志的时刻。</div>
+
+<h2 id="s1">1. 解法：两条日志通道 + 一个注入点</h2>
+<pre><code>通道 A：core 内部日志（诊断插件系统本身）
+   CoreLog → 内置 sink（stderr/OutputDebugString）
+   不经服务注册表，永远可用
+
+通道 B：业务/插件日志（业务语义）
+   插件 → registry.acquire&lt;ILogger&gt;() → 日志插件
+
+注入点：日志插件加载后 setSink()，两路合并到一处</code></pre>
+<div class="rule"><b>三句话</b>：① core 内部日志直连最小 sink，不查服务注册表；② 日志插件同时实现 <code>ILogger</code>（给业务）和 <code>ILogSink</code>（给 core），加载后接管 core；③ 启动早期日志先缓存内存，接管时 flush，一条不丢。</div>
+
+<h2 id="s2">2. 关键代码</h2>
+<h3>2.1 core 头文件：日志契约与门面</h3>
+<pre><code>// include/core/logging.h
+enum class LogLevel { Debug, Info, Warn, Error, Fatal };
+
+struct ILogSink {                      // core 只认这个极简接口
+  virtual ~ILogSink() = default;
+  virtual void write(LogLevel, std::string_view) = 0;
+};
+
+class CORE_API CoreLog {
+public:
+  static void write(LogLevel, std::string_view);
+  static void setSink(ILogSink*);      // 日志插件接管时调用
+  static void clearSink();             // 插件卸载时回退
+};</code></pre>
+<h3>2.2 core 实现：内置 sink + 启动期缓冲</h3>
+<pre><code>class BuiltinSink final : public ILogSink {   // 只用标准库
+  void write(LogLevel level, std::string_view msg) override {
+    std::cerr &lt;&lt; "[core] [" &lt;&lt; tag &lt;&lt; "] " &lt;&lt; msg &lt;&lt; "\n";
+#ifdef _WIN32
+    OutputDebugStringA(...);
+#endif
+  }
+};
+ILogSink* g_sink = nullptr;   // nullptr → 内置 sink
+std::vector&lt;BufferedLine&gt; g_buffer;   // 启动期缓冲（256 条）
+
+void CoreLog::write(...) {
+  if (g_sink) g_sink-&gt;write(level, full);
+  else { g_builtin_sink.write(level, full); g_buffer.push_back(...); }
+}
+void CoreLog::setSink(ILogSink* sink) {
+  g_sink = sink;
+  for (auto&amp; line : g_buffer) g_sink-&gt;write(...);  // flush，一条不丢
+  g_buffer.clear();
+}</code></pre>
+<h3>2.3 日志插件：同时实现两个接口</h3>
+<pre><code>class LoggingPlugin final : public core::IPlugin,
+                            public core::ILogger,
+                            public core::ILogSink {
+  bool initialize(core::ServiceRegistry&amp; registry) override {
+    core::CoreLog::setSink(this);      // 1) 接管 core 日志
+    registry.registerService&lt;core::ILogger&gt;(
+      "core.logger", /*this*/ ...);     // 2) 注册完整日志服务
+    return true;
+  }
+  void shutdown() override {
+    core::CoreLog::clearSink();         // 回退，避免悬垂指针
+  }
+};</code></pre>
+<h3>2.4 core 内部这样用</h3>
+<pre><code>if (!plugin || !plugin-&gt;initialize(registry)) {
+  CORE_LOG_ERROR("plugin initialize failed: " + name);  // 直连内置 sink
+}</code></pre>
+
+<h2 id="s3">3. 加载顺序：日志插件必须最先</h2>
+<pre><code>// 阶段 1：基础服务插件（logging / config / serialization）
+for (const auto&amp; name : basicServicePlugins()) load(name);
+// 阶段 2：其余插件（通信 / 平台 / 业务 / UI）
+for (const auto&amp; name : otherPlugins()) load(name);</code></pre>
+<p>或用依赖声明：其他插件的 <code>PluginInfo.dependencies</code> 写 <code>{"logging"}</code>，加载器按拓扑排序。</p>
+<div class="warn"><b>注意</b>：即使日志插件加载失败，core 的内置 sink 仍在——系统仍可诊断"日志插件为什么失败"，不会变成黑盒。</div>
+
+<h2 id="s4">4. 为什么这个设计成立</h2>
+<table>
+<tr><th>要求</th><th>怎么满足</th></tr>
+<tr><td>core 不依赖日志实现</td><td>只依赖 ILogSink 极简接口</td></tr>
+<tr><td>core 不链第三方库</td><td>内置 sink 只用标准库</td></tr>
+<tr><td>启动期日志不丢</td><td>内存缓冲 256 条，接管时 flush</td></tr>
+<tr><td>插件加载失败可诊断</td><td>core 日志永远可用</td></tr>
+<tr><td>日志可替换</td><td>setSink() 换实现，其他代码不动</td></tr>
+<tr><td>业务与内核日志可合并</td><td>两路最终都进日志插件</td></tr>
+</table>
+
+<h2 id="s5">5. 几种方案对比</h2>
+<table>
+<tr><th>方案</th><th>评价</th></tr>
+<tr><td><b>本方案（推荐）</b></td><td>无循环、不丢日志、可替换</td></tr>
+<tr><td>core 静默丢弃日志</td><td>❌ 故障时完全黑盒</td></tr>
+<tr><td>日志库静态链进 core</td><td>❌ 违反"core 不链第三方库"，失去可替换性</td></tr>
+<tr><td>全部日志都走 stderr</td><td>❌ 线上无法收集、无法分级</td></tr>
+<tr><td>core 与插件各写各的</td><td>⚠️ 可用，但排查要对照两份</td></tr>
+</table>
+
+<h2 id="s6">6. 落地检查清单</h2>
+<ul>
+<li>core 定义 ILogSink 与 CoreLog 门面</li>
+<li>内置 sink 只用标准库（Windows 可加 OutputDebugStringA）</li>
+<li>core 内部日志<b>不</b>通过服务注册表获取</li>
+<li>启动期日志有缓冲，接管时 flush</li>
+<li>日志插件同时实现 ILogger 和 ILogSink</li>
+<li>日志插件在基础服务阶段最先加载</li>
+<li>shutdown 时 clearSink() 回退，避免悬垂指针</li>
+<li>日志插件加载失败时 core 仍能输出诊断</li>
+</ul>
+
+<h2 id="s7">7. 脚手架落地</h2>
+<p>方案已直接落地到 <code>cpp-env-bootstrap/</code>：</p>
+<ul>
+<li>新增 <code>include/core/logging.h</code>、<code>include/core/logger.h</code></li>
+<li>新增 <code>core/src/logging.cpp</code>（内置 sink + 缓冲 + 接管）</li>
+<li>新增 <code>plugins/logging/</code>（日志插件，同时实现两接口）</li>
+<li><code>application.cpp</code> 改为两阶段加载，core 输出全走 CoreLog</li>
+<li>新增 <code>tests/test_core_logging.cpp</code>（验证缓冲 flush、接管、回退）</li>
+</ul>
+
+<h2 id="s8">8. 一句话总结</h2>
+<div class="rule"><b>core 不"拿"日志，core 自己有一个最小日志出口；日志插件加载后把这个出口接管过去。</b>接口在 core、实现在插件、注入点连接两者——启动期日志用缓冲兜底，一条不丢。</div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文是插件架构系列的日志专题：解决"core 需要日志但日志在插件里"的启动期依赖问题。</p>
+
+</main>
+</div>
+</body>
+</html>

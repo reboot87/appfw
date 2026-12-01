@@ -39,6 +39,7 @@ add_library(core SHARED
   core/src/application.cpp
   core/src/service_registry.cpp
   core/src/plugin_manager.cpp
+  core/src/logging.cpp
 )
 add_library(core::core ALIAS core)
 target_include_directories(core
@@ -52,6 +53,12 @@ target_compile_definitions(core PRIVATE CORE_BUILDING)
 target_link_libraries(core PUBLIC project_options)
 
 # ========== 插件（用选项控制） ==========
+# 日志插件是基础服务层，必须最先注册
+option(BUILD_PLUGIN_LOGGING "Build the logging plugin" ON)
+if(BUILD_PLUGIN_LOGGING)
+  add_subdirectory(plugins/logging)
+endif()
+
 option(BUILD_PLUGIN_NETWORK "Build the network demo plugin" ON)
 if(BUILD_PLUGIN_NETWORK)
   add_subdirectory(plugins/network)

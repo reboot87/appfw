@@ -9,7 +9,7 @@ FetchContent_MakeAvailable(googletest)
 
 include(GoogleTest)
 
-add_executable(test_core test_service_registry.cpp)
+add_executable(test_core test_service_registry.cpp test_core_logging.cpp)
 target_link_libraries(test_core PRIVATE
   core::core project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_core)
