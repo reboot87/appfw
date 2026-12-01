@@ -1,0 +1,32 @@
+# WorkBuddy 项目数据（非源码）
+.workbuddy-ai/
+
+# 构建产物
+build/
+build-*/
+cmake-build-*/
+out/
+*.o
+*.obj
+*.dll
+*.exe
+*.pdb
+*.lib
+*.a
+*.so
+*.dylib
+
+# 崩溃转储
+crashes/
+*.dmp
+
+# IDE / 编辑器
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# 系统文件
+.DS_Store
+Thumbs.db
