@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>日志配置应该是独立基础库，不是插件</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 我上一版错在哪</a>
+  <a href="#s1">1. "独立"的两种含义</a>
+  <a href="#s2">2. 三层架构</a>
+  <a href="#s3">3. 为什么更好</a>
+  <a href="#s4">4. Foundation 两个要点</a>
+  <a href="#s5">5. 何时才需要插件化</a>
+  <a href="#s6">6. 服务注册表留着干嘛</a>
+  <a href="#s7">7. 脚手架调整</a>
+  <a href="#s8">8. 一句话总结</a>
+</nav>
+<main>
+
+<h1>日志、配置应该是独立基础库，不是插件</h1>
+<p class="subtitle">用户判断：日志、配置这种非常基础的功能应该完全独立，不该放在插件里。结论：这个判断是对的，前提是它们不需要运行时替换/裁剪。我上一版把日志做成插件是过度设计。</p>
+
+<h2 id="s0">0. 先承认：我上一版错在哪</h2>
+<p>上一版把日志做成基础服务插件，隐含三个假设：① 日志实现需要被替换；② 不同部署需要裁剪日志；③ core 不能依赖第三方库。</p>
+<div class="warn"><b>如果实际情况是"日志永远用同一套实现、永远存在、不可裁剪"</b>，这三个假设都不成立。为插件化付出的代价——<code>setSink</code> 注入、启动期缓冲、两阶段加载、双接口——全是多余的复杂度。</div>
+<p><b>插件的本质是"可装卸、可替换、可裁剪的能力"</b>。日志/配置如果是"永远存在、所有人依赖、不可裁剪的设施"，就不该是插件。</p>
+
+<h2 id="s1">1. 关键澄清："独立"有两种，别混淆</h2>
+<table>
+<tr><th>做法</th><th>说明</th><th>问题</th></tr>
+<tr><td>❌ 放进 core.dll</td><td>core 直接包含日志实现</td><td>core 被第三方库污染，违反"core 只装机制"</td></tr>
+<tr><td>✅ 独立 Foundation 基础库</td><td>日志/配置作为独立库，core 和插件都链接它</td><td><b>这才是正解</b></td></tr>
+</table>
+<div class="rule"><b>"独立" ≠ "塞进 core"，而是单独一层，在 core 之下。</b></div>
+
+<h2 id="s2">2. 修正后的三层架构</h2>
+<pre><code>┌──────────────────────────────────────────────┐
+│ 插件层：可装卸的业务/能力                    │
+│   auth · reporting · network · ui · ...      │
+│   （链接 foundation + core）                 │
+├──────────────────────────────────────────────┤
+│ core.dll：插件系统本身的机制                 │
+│   插件管理器 · 服务注册表 · 事件总线         │
+│   （链接 foundation）                        │
+├──────────────────────────────────────────────┤
+│ foundation 基础库：永远存在的设施            │
+│   日志 · 配置 · 字符串 · 容器 · 错误类型      │
+│   （独立库，不参与插件生命周期）              │
+└──────────────────────────────────────────────┘</code></pre>
+<p><b>依赖方向</b>：插件 → core → foundation，同时插件 → foundation。日志/配置<b>不在服务注册表里</b>，core 和插件直接调用 foundation 的 API。</p>
+
+<h2 id="s3">3. 为什么这样更好</h2>
+<table>
+<tr><th>上一版（插件化日志）</th><th>这一版（Foundation 库）</th></tr>
+<tr><td>需要 setSink 注入</td><td>直接调用 log::error(...)</td></tr>
+<tr><td>需要启动期缓冲 + flush</td><td>没有鸡生蛋问题，无需缓冲</td></tr>
+<tr><td>需要两阶段加载</td><td>加载顺序不再受日志约束</td></tr>
+<tr><td>需要 ILogSink + ILogger 双接口</td><td>一套简单 API</td></tr>
+<tr><td>日志插件加载失败要兜底</td><td>日志永远可用</td></tr>
+<tr><td>6 个文件 + 一堆机制</td><td>2~3 个文件，直接了当</td></tr>
+</table>
+
+<h2 id="s4">4. Foundation 层的两个设计要点</h2>
+<h3>4.1 做成动态库还是静态库？</h3>
+<table>
+<tr><th>方案</th><th>问题</th></tr>
+<tr><td>静态库分别链进 core.dll 和每个插件.dll</td><td>⚠️ 全局状态分裂——日志级别、sink 列表每份 DLL 各有一份</td></tr>
+<tr><td><b>独立 foundation.dll（推荐）</b></td><td>所有模块共享一份全局状态，配置一次生效</td></tr>
+</table>
+<h3>4.2 API 设计：不要学插件的接口抽象</h3>
+<pre><code>namespace foundation::log {
+  void debug(std::string_view msg);
+  void info(std::string_view msg);
+  void error(std::string_view msg);
+  void setLevel(Level level);
+}
+// 调用方——core 里直接用，插件里也直接用
+foundation::log::error("plugin initialize failed: " + name);
+
+namespace foundation::config {
+  std::string getString(std::string_view key, std::string_view default_value);
+  int getInt(std::string_view key, int default_value);
+}</code></pre>
+<p>不需要 <code>ILogger</code>、<code>acquire&lt;ILogger&gt;()</code>、<code>setSink()</code>。<b>它是链接期依赖，不是运行时服务。</b></p>
+
+<h2 id="s5">5. 那什么时候日志才需要做成插件？</h2>
+<table>
+<tr><th>需求</th><th>说明</th></tr>
+<tr><td>运行时替换实现</td><td>客户 A 用 syslog，客户 B 用自定义系统，同一份二进制</td></tr>
+<tr><td>按需裁剪</td><td>某些部署完全不要日志（嵌入式、极小安装包）</td></tr>
+<tr><td>第三方隔离</td><td>日志库许可证特殊或版本冲突严重</td></tr>
+</table>
+<p><b>没有这些需求 → 基础库。有其中一条 → 才考虑插件化。</b>同样道理适用于配置、序列化、加密、压缩、字符串工具、容器工具。</p>
+
+<h2 id="s6">6. 服务注册表还留着干什么？</h2>
+<p>留给<b>真正的服务</b>——那些"运行时才确定由谁提供、可能被替换、有业务语义"的东西：<code>IAuthService</code>、<code>IStorageBackend</code>、插件暴露的可替换能力。</p>
+<div class="rule"><b>判断标准</b>：编译时就能确定唯一实现 → Foundation 库；运行时才确定实现 → 服务注册表。</div>
+
+<h2 id="s7">7. 脚手架调整</h2>
+<table>
+<tr><th>删除</th><th>新增</th></tr>
+<tr><td>include/core/logging.h、logger.h</td><td>foundation/include/foundation/log.h、config.h</td></tr>
+<tr><td>core/src/logging.cpp（注入机制）</td><td>foundation/src/log.cpp、config.cpp</td></tr>
+<tr><td>plugins/logging/（日志插件）</td><td>foundation/CMakeLists.txt（独立 DLL）</td></tr>
+<tr><td>tests/test_core_logging.cpp（注入测试）</td><td>tests/test_foundation.cpp（API 测试）</td></tr>
+</table>
+<p><code>application.cpp</code> 不再需要两阶段加载，日志直接调用 <code>foundation::log::*</code>。</p>
+
+<h2 id="s8">8. 一句话总结</h2>
+<div class="rule"><b>日志、配置是编译期的链接依赖（Foundation 层），不是运行时的可插拔服务（插件层）。如果它们永远存在、唯一实现、不可裁剪，就该完全独立成基础库——core 和插件都直接用，不走服务注册表。</b></div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文修正了《core 需要日志但日志在插件里》一文的方案：在"日志不可替换/不可裁剪"的前提下，Foundation 基础库是更简洁的正解。</p>
+
+</main>
+</div>
+</body>
+</html>

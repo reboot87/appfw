@@ -91,10 +91,23 @@ cmake --build build
 | `cmake/CompilerOptions.cmake` | 统一编译选项 + **CRT 一致性**（Debug 全 /MDd，Release 全 /MD） |
 | `cmake/Sanitizers.cmake` | ASan/UBSan/TSan 开关，独立构建 |
 | `cmake/Plugin.cmake` | `add_core_plugin()` / `add_plugin_test()` 辅助函数 |
+| `foundation/` | **独立基础库**（日志/配置，非插件，core 和插件都链接） |
 | `include/core/` | 公开稳定头文件（plugin.h / service_registry.h / event_bus.h） |
 | `core/src/` | core 实现 + main |
-| `plugins/network/` | 示例插件（自注册演示） |
-| `tests/` | GTest 单元测试 + 插件生命周期测试 |
+| `plugins/network/` | 示例插件（自注册演示，直接用 foundation 日志） |
+| `tests/` | GTest 单元测试 + foundation 测试 + 插件生命周期测试 |
+
+### 2.1.1 三层架构
+
+```
+插件层（network / 业务插件）── 链接 foundation + core
+    ↓
+core.dll（插件管理器/服务注册表/事件总线）── 链接 foundation
+    ↓
+foundation.dll（日志/配置）── 永远存在，非插件
+```
+
+**日志/配置是编译期依赖，不是运行时服务**——不存在"日志插件没加载"的问题，无需注入和缓冲。
 
 ### 2.2 构建产物
 
@@ -102,6 +115,7 @@ cmake --build build
 build/bin/
 ├── app.exe              # 主程序
 ├── core.dll             # 核心库
+├── foundation.dll       # 基础库（日志/配置）
 └── plugins/
     └── network_plugin.dll
 ```

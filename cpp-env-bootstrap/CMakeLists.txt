@@ -34,12 +34,14 @@ add_compile_definitions(
 )
 message(STATUS "Building ${PROJECT_NAME} v${PROJECT_VERSION} (${GIT_COMMIT_HASH})")
 
+# ========== foundation 基础库（独立层，非插件） ==========
+add_subdirectory(foundation)
+
 # ========== core 库 ==========
 add_library(core SHARED
   core/src/application.cpp
   core/src/service_registry.cpp
   core/src/plugin_manager.cpp
-  core/src/logging.cpp
 )
 add_library(core::core ALIAS core)
 target_include_directories(core
@@ -50,15 +52,9 @@ target_include_directories(core
     ${CMAKE_CURRENT_SOURCE_DIR}/core/internal
 )
 target_compile_definitions(core PRIVATE CORE_BUILDING)
-target_link_libraries(core PUBLIC project_options)
+target_link_libraries(core PUBLIC project_options foundation::foundation)
 
 # ========== 插件（用选项控制） ==========
-# 日志插件是基础服务层，必须最先注册
-option(BUILD_PLUGIN_LOGGING "Build the logging plugin" ON)
-if(BUILD_PLUGIN_LOGGING)
-  add_subdirectory(plugins/logging)
-endif()
-
 option(BUILD_PLUGIN_NETWORK "Build the network demo plugin" ON)
 if(BUILD_PLUGIN_NETWORK)
   add_subdirectory(plugins/network)

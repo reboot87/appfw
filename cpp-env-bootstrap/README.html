@@ -104,6 +104,7 @@ cmake --build build
 <tr><td><code>cmake/CompilerOptions.cmake</code></td><td>统一编译选项 + <b>CRT 一致性</b>（Debug 全 /MDd，Release 全 /MD）</td></tr>
 <tr><td><code>cmake/Sanitizers.cmake</code></td><td>ASan/UBSan/TSan 开关，独立构建</td></tr>
 <tr><td><code>cmake/Plugin.cmake</code></td><td><code>add_core_plugin()</code> / <code>add_plugin_test()</code> 辅助函数</td></tr>
+<tr><td><code>foundation/</code></td><td><b>独立基础库</b>（日志/配置，非插件，core 和插件都链接）</td></tr>
 <tr><td><code>include/core/</code></td><td>公开稳定头文件（plugin.h / service_registry.h / event_bus.h）</td></tr>
 <tr><td><code>core/src/</code></td><td>core 实现 + main</td></tr>
 <tr><td><code>plugins/network/</code></td><td>示例插件（自注册演示）</td></tr>
@@ -113,8 +114,10 @@ cmake --build build
 <pre><code>build/bin/
 ├── app.exe              # 主程序
 ├── core.dll             # 核心库
+├── foundation.dll       # 基础库（日志/配置）
 └── plugins/
     └── network_plugin.dll</code></pre>
+<div class="tip"><b>三层架构</b>：插件层（链接 foundation + core）→ core.dll（链接 foundation）→ foundation.dll（日志/配置，永远存在）。日志是编译期依赖，不是运行时服务，不存在"日志插件没加载"的问题。</div>
 
 <h2 id="s3">3. 测试环境</h2>
 <h3>3.1 单元测试</h3>
