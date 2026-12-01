@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件应该按什么划分</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .bad { background: var(--red-bg); border-left: 3px solid var(--red); padding: 10px 14px;
+         margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 核心目标</a>
+  <a href="#s1">1. 六条划分原则</a>
+  <a href="#s2">2. 五种划分维度</a>
+  <a href="#s3">3. 六个判定方法</a>
+  <a href="#s4">4. 反模式</a>
+  <a href="#s5">5. 推荐划分方案</a>
+  <a href="#s51">5.1 core</a>
+  <a href="#s52">5.2 基础服务</a>
+  <a href="#s53">5.3 通信</a>
+  <a href="#s54">5.4 平台</a>
+  <a href="#s55">5.5 UI</a>
+  <a href="#s56">5.6 业务</a>
+  <a href="#s6">6. 演进策略</a>
+  <a href="#s7">7. 一句话总结</a>
+</nav>
+<main>
+
+<h1>插件应该按什么划分</h1>
+<p class="subtitle">核心矛盾：划分太细 → 插件数量爆炸、依赖网失控；划分太粗 → 失去插件化意义，退化为"换个地方写单体"。本文给出划分原则、判定方法、反模式与针对你的场景的具体方案。</p>
+
+<h2 id="s0">0. 划分的核心目标</h2>
+<div class="tip"><b>一句话</b>：让"经常一起变化的"待在一起，让"变化原因不同的"分开。<br><br>
+背后是两个经典原则：<b>高内聚</b>（改一个功能通常只动一个插件）、<b>低耦合</b>（改一个插件不需要改其他插件）。插件划分不是把代码"分堆"，而是<b>对变化做隔离</b>。</div>
+
+<h2 id="s1">1. 六条划分原则</h2>
+<h3>1.1 按能力域划分，不按技术分层划分</h3>
+<p><b>正确</b>：<code>network</code>、<code>serialization</code>、<code>ui</code>、<code>auth</code>、<code>storage</code> —— 每个是一个完整能力域。<br>
+<b>错误</b>：<code>interfaces</code> 插件、<code>utils</code> 插件、<code>models</code> 插件 —— 按技术角色切碎，任何功能都要跨三四个插件。</p>
+<p>判据：插件名应该能描述为"它提供什么能力"，而不是"它是什么类型的代码"。</p>
+
+<h3>1.2 单一职责：一个插件一个存在理由</h3>
+<p>如果一个插件同时做"网络通信 + 数据加密 + 日志格式化"，说明该拆。如果拆出来的两部分永远一起启用、一起变化，说明不该拆。</p>
+<p><b>实操</b>：用一句话描述插件职责，如果需要用"和"字连接两件不相关的事，就该拆。</p>
+
+<h3>1.3 依赖必须单向无环</h3>
+<pre><code>core  ←  基础服务插件  ←  通信/平台插件  ←  业务插件  ←  UI 插件</code></pre>
+<ul>
+<li>下层不依赖上层；同层插件尽量不依赖（必须时显式声明）</li>
+<li><b>出现环形依赖 = 划分错误</b>，必须重新划界或把公共部分下沉到 core</li>
+</ul>
+
+<h3>1.4 按变化频率隔离</h3>
+<p>频繁变化的（业务规则、UI）→ 独立插件便于快速迭代；稳定的（基础类型、日志框架）→ 留 core；变化原因不同的 → 分开。</p>
+
+<h3>1.5 重依赖隔离</h3>
+<p>把第三方库（体积大、许可证特殊、版本冲突风险高）包在插件里：<code>openssl</code>、<code>protobuf</code>、<code>ffmpeg</code> 插件。core 不依赖它们，换库只动一个插件。你的场景这条依然有价值——它隔离的是<b>依赖和编译时间</b>，不只是 ABI。</p>
+
+<h3>1.6 可独立启停（禁用测试）</h3>
+<div class="rule"><b>禁用测试</b>：把某个插件整个禁用，其他插件还能正常工作吗？能 → 划分合理；不能 → 它其实是 core 的一部分，或耦合过重。这是检验划分质量最实用的方法。</div>
+
+<h2 id="s2">2. 五种划分维度（按优先级使用）</h2>
+<table>
+<tr><th>维度</th><th>说明</th><th>何时用</th></tr>
+<tr><td><b>功能域</b></td><td>按业务/技术能力（network、auth、storage）</td><td><b>首选，最常用</b></td></tr>
+<tr><td><b>变化频率</b></td><td>快变的和稳定的分开</td><td>业务迭代快、基础设施稳定时</td></tr>
+<tr><td><b>依赖层级</b></td><td>基础服务 / 通信 / 业务 / UI 分层</td><td>依赖复杂需要理清时</td></tr>
+<tr><td><b>第三方库</b></td><td>每个重依赖一个插件</td><td>库体积大、许可证特殊、易冲突时</td></tr>
+<tr><td><b>平台</b></td><td>Windows/Linux/macOS 各一个实现</td><td>平台差异大且需条件加载时</td></tr>
+</table>
+<p><b>组合使用</b>：主维度用功能域，叠加变化频率和依赖层级调整，重依赖和平台差异作为特例。</p>
+
+<h2 id="s3">3. 实用判定方法（拿到候选划分时逐个问）</h2>
+<ol>
+<li><b>禁用测试</b>：禁用还能跑吗？不能 → 下沉 core 或合并</li>
+<li><b>共同变化测试</b>：A 变化时 B 是否总跟着变？总是 → 合并</li>
+<li><b>依赖计数测试</b>：被 3 个以上插件依赖 → 下沉到 core 或独立成基础插件</li>
+<li><b>接口稳定性测试</b>：接口天天变 → 边界划错了，把变化留在内部</li>
+<li><b>粒度黄金区间</b>：建议 5~20 个类、几千到几万行；少于 3 个类太细，超过 5 万行太粗</li>
+<li><b>团队边界测试</b>（Conway 定律）：不同团队维护 → 分开；同一人同时改 → 先别拆</li>
+</ol>
+
+<h2 id="s4">4. 反模式（划分时的常见错误）</h2>
+<table>
+<tr><th>反模式</th><th>症状</th><th>后果</th></tr>
+<tr><td>按类划分</td><td>插件数量几十上百个</td><td>管理成本 &gt; 收益</td></tr>
+<tr><td>按技术角色划分</td><td>utils/common/interface 插件</td><td>每个功能跨多个插件</td></tr>
+<tr><td>万能插件</td><td>一个插件几万行，什么都有</td><td>退化为单体</td></tr>
+<tr><td>环形依赖</td><td>A 依赖 B，B 依赖 A</td><td>加载顺序无解，初始化地狱</td></tr>
+<tr><td>core 膨胀</td><td>什么都往 core 塞</td><td>core 变成新的单体</td></tr>
+<tr><td>插件依赖具体实现</td><td>include 另一个插件内部头</td><td>改一处全量重编</td></tr>
+<tr><td>为插件而插件</td><td>从不变化的小功能也做插件</td><td>徒增复杂度</td></tr>
+</table>
+
+<h2 id="s5">5. 针对你的场景的推荐划分</h2>
+<p>前提：同构建、全自有代码、core.dll 最小化。按依赖层次给出可直接落地的方案。</p>
+
+<h3 id="s51">5.1 core.dll（没有它跑不起来）</h3>
+<pre><code>基础类型/导出宏 · 插件框架 · 服务注册表 · 事件总线
+日志 · 配置 · 错误处理 · allocator · 定时器 · 任务调度 · IO 抽象</code></pre>
+<p>判断标准：被 3 个以上插件依赖 + 无业务含义。</p>
+
+<h3 id="s52">5.2 基础服务插件（被上层广泛依赖）</h3>
+<table>
+<tr><th>插件</th><th>职责</th><th>是否独立</th></tr>
+<tr><td><code>serialization</code></td><td>JSON / Protobuf / 自定义格式编解码</td><td>建议独立</td></tr>
+<tr><td><code>crypto</code></td><td>哈希、加密、签名（封装 OpenSSL）</td><td>独立，隔离重依赖</td></tr>
+<tr><td><code>compression</code></td><td>zlib / zstd 压缩</td><td>可并入 serialization</td></tr>
+<tr><td><code>logging_sink</code></td><td>日志输出后端（文件/网络/控制台）</td><td>可选，core 已有基础日志</td></tr>
+</table>
+
+<h3 id="s53">5.3 通信插件（功能域划分）</h3>
+<p><code>network</code>（TCP/UDP/HTTP）、<code>ipc</code>（共享内存/管道/信号）、<code>mqtt</code>/<code>websocket</code>（特定协议按需装）、<code>rpc</code>（远程调用）。</p>
+<div class="warn"><b>注意</b>：通信插件之间不要互相依赖，共用部分（如连接管理）下沉到 core 或 network 内部。</div>
+
+<h3 id="s54">5.4 平台适配插件（按平台划分）</h3>
+<p><code>platform_win</code>（注册表、服务、路径）、<code>platform_linux</code>（systemd、inotify）、<code>platform_mac</code>。运行时按平台加载对应插件，core 只定义 <code>IPlatform</code> 接口。</p>
+
+<h3 id="s55">5.5 UI 插件（按能力域，变化频率高）</h3>
+<p><code>ui_core</code>（窗口管理、主题、组件基类）、<code>ui_widgets</code>（具体控件）、<code>ui_views</code>（业务视图，变化最快，独立便于迭代）。</p>
+
+<h3 id="s56">5.6 业务插件（按业务域，最该按业务划分的一层）</h3>
+<p>按实际业务域划分，如 <code>auth</code>、<code>user_management</code>、<code>data_pipeline</code>、<code>reporting</code>、<code>settings</code>。一个业务域一个插件，域内部再分模块——那是插件内部的组织问题，不是插件划分问题。</p>
+
+<h3>5.7 依赖层次图</h3>
+<pre><code>                    ┌─────────────┐
+                    │  业务插件   │  auth / reporting / settings
+                    └──────┬──────┘
+                           ↓
+        ┌──────────────────┼──────────────────┐
+        ↓                  ↓                  ↓
+┌───────────────┐  ┌───────────────┐  ┌───────────────┐
+│  UI 插件      │  │  通信插件     │  │  平台插件     │
+└───────┬───────┘  └───────┬───────┘  └───────┬───────┘
+        └──────────────────┼──────────────────┘
+                           ↓
+              ┌────────────────────────┐
+              │  基础服务插件          │  serialization / crypto
+              └───────────┬────────────┘
+                          ↓
+                 ┌────────────────┐
+                 │   core.dll     │
+                 └────────────────┘</code></pre>
+
+<h2 id="s6">6. 划分的演进策略</h2>
+<div class="tip"><b>不要试图一开始就划分完美</b>。渐进式：
+<ol>
+<li><b>先粗后细</b>：初期按大功能域划 5~8 个插件，跑起来</li>
+<li><b>观察变化</b>：哪个插件频繁因不同原因被改动 → 拆</li>
+<li><b>观察依赖</b>：哪个能力被多方依赖 → 下沉 core 或独立成基础插件</li>
+<li><b>观察禁用率</b>：哪个插件从来没被单独禁用过 → 可能不该是插件，合并</li>
+<li><b>定期重构</b>：每 3~6 个月 review 一次划分，调整边界</li>
+</ol>
+好的插件划分是"长"出来的，不是"设计"出来的。</div>
+
+<h2 id="s7">7. 一句话总结</h2>
+<div class="rule"><b>按能力域划分，按变化频率调整，按依赖层次排序，用禁用测试验证，让划分随着真实变化演进。</b></div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文与前面的插件架构文档配套：架构文档解决"怎么组织"，本文解决"边界画在哪"。</p>
+
+</main>
+</div>
+</body>
+</html>

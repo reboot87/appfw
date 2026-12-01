@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件化项目的外层设施：构建、测试、崩溃检查</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 248px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 外层设施定位</a>
+  <a href="#s1">1. 构建系统</a>
+  <a href="#s11">1.1 目录组织</a>
+  <a href="#s12">1.2 顶层 CMake</a>
+  <a href="#s13">1.3 统一编译选项</a>
+  <a href="#s14">1.4 插件注册辅助</a>
+  <a href="#s15">1.5 依赖管理</a>
+  <a href="#s16">1.6 构建产物</a>
+  <a href="#s2">2. 测试体系</a>
+  <a href="#s21">2.1 测试分层</a>
+  <a href="#s22">2.2 构建时注册</a>
+  <a href="#s23">2.3 插件测试</a>
+  <a href="#s24">2.4 测试替身</a>
+  <a href="#s25">2.5 覆盖优先级</a>
+  <a href="#s26">2.6 Sanitizer</a>
+  <a href="#s3">3. 崩溃检查</a>
+  <a href="#s31">3.1 两个层面</a>
+  <a href="#s32">3.2 开发期</a>
+  <a href="#s33">3.3 线上链路</a>
+  <a href="#s34">3.4 接入位置</a>
+  <a href="#s35">3.5 符号管理</a>
+  <a href="#s36">3.6 插件定位</a>
+  <a href="#s4">4. 三者协同</a>
+  <a href="#s5">5. CI 整合</a>
+  <a href="#s6">6. 落地优先级</a>
+</nav>
+<main>
+
+<h1>插件化项目的外层设施：构建、测试、崩溃检查</h1>
+<p class="subtitle">这三项不属于任何插件，而是覆盖整个项目的"外层工程设施"。它们不实现业务功能，但决定项目能不能稳定构建、放心改动、线上可查。</p>
+
+<h2 id="s0">0. 外层设施定位</h2>
+<pre><code>┌──────────────────────────────────────────────────────────┐
+│  外层设施：构建系统 / 测试体系 / 崩溃检查                 │
+│  （横跨所有插件，不属于任何单一插件）                      │
+├──────────────────────────────────────────────────────────┤
+│  业务插件 / UI 插件 / 通信插件 / 基础服务插件             │
+├──────────────────────────────────────────────────────────┤
+│  core.dll                                                │
+└──────────────────────────────────────────────────────────┘</code></pre>
+<ul>
+<li><b>构建</b>：保证代码能一致、可重现地产出</li>
+<li><b>测试</b>：保证改动不破坏已有行为</li>
+<li><b>崩溃检查</b>：保证线上出问题能定位</li>
+</ul>
+
+<h2 id="s1">1. 构建系统</h2>
+
+<h3 id="s11">1.1 目录组织</h3>
+<pre><code>project/
+├── CMakeLists.txt              # 顶层：全局选项 + 子目录
+├── cmake/
+│   ├── CompilerOptions.cmake   # 统一编译选项
+│   ├── Sanitizers.cmake        # sanitizer 开关
+│   └── Plugin.cmake            # 插件注册辅助函数
+├── include/core/               # 公开头文件
+├── core/                       # core.dll 源码
+├── plugins/{network,serialization,ui,...}/
+├── tests/                      # 测试（与插件对应）
+├── tools/                      # 构建/生成工具
+└── third_party/                # 第三方依赖</code></pre>
+
+<h3 id="s12">1.2 顶层 CMake 骨架</h3>
+<pre><code>cmake_minimum_required(VERSION 3.20)
+project(MyApp VERSION 1.0.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(cmake/CompilerOptions.cmake)
+include(cmake/Sanitizers.cmake)
+include(cmake/Plugin.cmake)
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+add_subdirectory(core)
+
+option(BUILD_PLUGIN_NETWORK "Build network plugin" ON)
+if(BUILD_PLUGIN_NETWORK)
+  add_subdirectory(plugins/network)
+endif()
+enable_testing()
+add_subdirectory(tests)</code></pre>
+
+<h3 id="s13">1.3 统一编译选项（CompilerOptions.cmake）</h3>
+<pre><code>add_library(project_options INTERFACE)
+target_compile_features(project_options INTERFACE cxx_std_20)
+if(MSVC)
+  target_compile_options(project_options INTERFACE /W4 /WX /permissive- /EHsc)
+  # CRT 统一：全部 /MD 或全部 /MDd，不要混
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$&lt;$&lt;CONFIG:Debug&gt;:Debug&gt;DLL")
+else()
+  target_compile_options(project_options INTERFACE
+    -Wall -Wextra -Wpedantic -Werror -fvisibility=hidden)
+endif()</code></pre>
+<div class="tip"><b>关键点</b>：编译选项集中在一处，保证 core 和所有插件完全一致——既避免 ABI 隐患，也保证警告标准统一。</div>
+
+<h3 id="s14">1.4 插件注册辅助（Plugin.cmake）</h3>
+<pre><code>function(add_core_plugin name)
+  add_library(plugin_${name} SHARED ${ARGN})
+  target_link_libraries(plugin_${name} PRIVATE core project_options)
+  set_target_properties(plugin_${name} PROPERTIES
+    OUTPUT_NAME "${name}_plugin"
+    CXX_VISIBILITY_PRESET hidden
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/plugins"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/plugins")
+endfunction()
+
+# 插件目录只需一行：
+# add_core_plugin(network src/network_plugin.cpp src/http_client.cpp)</code></pre>
+
+<h3 id="s15">1.5 依赖管理</h3>
+<ul>
+<li><code>FetchContent</code> 或 vcpkg / Conan 集中管理</li>
+<li><b>锁定版本</b>：commit hash 或精确版本号，不用 floating tag</li>
+<li>重依赖（OpenSSL/ffmpeg）只链接到对应插件，不进 core</li>
+</ul>
+
+<h3 id="s16">1.6 构建产物</h3>
+<p>调试符号单独产出，Release 二进制剥离符号；符号文件归档保留（崩溃分析必需）；产物打版本号 + git commit hash。</p>
+
+<h2 id="s2">2. 测试体系</h2>
+
+<h3 id="s21">2.1 测试分层（与插件结构对应）</h3>
+<table>
+<tr><th>层级</th><th>测什么</th><th>放哪</th></tr>
+<tr><td>单元测试</td><td>单个类/函数契约</td><td><code>tests/unit/&lt;模块&gt;/</code></td></tr>
+<tr><td>插件测试</td><td>插件 initialize/shutdown 与对外接口</td><td><code>tests/plugins/&lt;插件名&gt;/</code></td></tr>
+<tr><td>集成测试</td><td>多插件通过服务注册表协作</td><td><code>tests/integration/</code></td></tr>
+<tr><td>端到端测试</td><td>完整启动 + 业务场景</td><td><code>tests/e2e/</code></td></tr>
+<tr><td>基准测试</td><td>性能回归防护</td><td><code>tests/benchmark/</code></td></tr>
+</table>
+
+<h3 id="s22">2.2 构建时注册测试</h3>
+<pre><code>function(add_unit_test name)
+  add_executable(test_${name} ${ARGN})
+  target_link_libraries(test_${name} PRIVATE
+    core project_options GTest::gtest_main)
+  gtest_discover_tests(test_${name})
+endfunction()
+add_unit_test(core_service_registry test_service_registry.cpp)
+
+function(add_plugin_test plugin name)
+  add_executable(test_${plugin}_${name} ${ARGN})
+  target_link_libraries(test_${plugin}_${name} PRIVATE
+    core plugin_${plugin} project_options GTest::gtest_main)
+  gtest_discover_tests(test_${plugin}_${name})
+endfunction()
+add_plugin_test(network lifecycle test_network_lifecycle.cpp)</code></pre>
+
+<h3 id="s23">2.3 插件测试的特别注意点</h3>
+<pre><code>TEST(NetworkPlugin, Lifecycle) {
+  ServiceRegistry registry;
+  registry.registerService&lt;ILogger&gt;("core.logger", std::make_unique&lt;MockLogger&gt;());
+  auto plugin = createNetworkPlugin();
+  ASSERT_TRUE(plugin-&gt;initialize(registry));
+  EXPECT_NE(registry.acquire&lt;IHttpClient&gt;("plugin.http_client"), nullptr);
+  plugin-&gt;shutdown();
+}</code></pre>
+<ul>
+<li><b>测生命周期</b>：initialize/shutdown 可重复性、失败路径、资源释放</li>
+<li><b>测依赖缺失</b>：不注册 core.logger 时应返回 false 而不是崩溃</li>
+<li><b>测插件隔离</b>：禁用某插件后其他插件仍可初始化 —— "禁用测试"在测试体系里的落地</li>
+</ul>
+
+<h3 id="s24">2.4 测试替身</h3>
+<p>用 <code>MockLogger</code>、<code>MockConfig</code> 注入服务注册表，避免测试依赖真实基础设施——接口设计时就考虑可替换性。</p>
+
+<h3 id="s25">2.5 测试覆盖优先级</h3>
+<ol>
+<li>核心基础设施（服务注册表、事件总线、插件管理器）——错的代价最大</li>
+<li>插件生命周期（initialize/shutdown）——最容易出资源问题</li>
+<li>边界与错误路径（空输入、依赖缺失、超时）</li>
+<li>业务核心逻辑</li>
+<li>UI 和表现层（优先级最低，可用快照测试）</li>
+</ol>
+
+<h3 id="s26">2.6 运行时检查作为补充</h3>
+<pre><code>option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
+option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+# CI 里单独跑：cmake -B build-asan -DENABLE_ASAN=ON -DCMAKE_BUILD_TYPE=Debug</code></pre>
+<ul>
+<li><b>ASan</b>：UAF、越界、泄漏</li>
+<li><b>UBSan</b>：未定义行为</li>
+<li><b>TSan</b>：数据竞争（插件多线程场景必跑）</li>
+</ul>
+
+<h2 id="s3">3. 崩溃检查</h2>
+
+<h3 id="s31">3.1 两个层面，不要混淆</h3>
+<table>
+<tr><th>层面</th><th>工具</th><th>什么时候用</th></tr>
+<tr><td>开发/测试期</td><td>ASan / UBSan / TSan / Valgrind</td><td>主动发现内存和并发错误</td></tr>
+<tr><td>线上</td><td>crashpad / breakpad + 符号服务器</td><td>崩溃后收集堆栈，事后分析</td></tr>
+</table>
+
+<h3 id="s32">3.2 开发期：Sanitizer 集成</h3>
+<p>在 CI 里跑独立 sanitizer 构建，每次提交都检查。这是<b>最便宜的崩溃预防</b>——比线上崩溃后分析成本低一个数量级。</p>
+
+<h3 id="s33">3.3 线上：崩溃捕获完整链路</h3>
+<pre><code>程序崩溃 → crash handler 捕获（异常/信号/SEH）
+  → 生成 minidump（寄存器、栈、模块列表）
+  → 附带环境信息（版本、commit hash、插件列表、OS）
+  → 上传符号服务器/崩溃收集服务
+  → 用对应版本符号解析出可读堆栈
+  → 定位到具体文件/行号，甚至具体插件</code></pre>
+
+<h3 id="s34">3.4 崩溃处理器接入位置</h3>
+<pre><code>int main(int argc, char** argv) {
+  CrashHandler::instance().initialize({
+    .dumpDirectory = "crashes",
+    .appVersion = APP_VERSION,
+    .commitHash = GIT_COMMIT_HASH,
+  });
+  Application app;
+  app.loadPlugins();   // 插件加载阶段的崩溃也能被捕获
+  return app.run();
+}</code></pre>
+<div class="warn"><b>为什么必须在最前面</b>：插件加载、初始化阶段的崩溃同样要捕获，而该阶段最容易出问题。</div>
+
+<h3 id="s35">3.5 符号文件管理（最容易被忽略的关键点）</h3>
+<p>没有符号文件，minidump 就是一堆地址，无法定位。</p>
+<ul>
+<li>每次 Release 构建<b>必须归档符号文件</b>（PDB / <code>.debug</code>），与版本号绑定</li>
+<li>建立符号服务器（SymSrv 兼容格式）或按版本目录存储</li>
+<li>CI 在发布流程自动上传符号</li>
+</ul>
+<pre><code>if(MSVC)
+  target_compile_options(core PRIVATE /Zi)
+  target_link_options(core PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+endif()</code></pre>
+
+<h3 id="s36">3.6 插件化项目的崩溃定位特殊点</h3>
+<p>minidump 自带模块列表能看到加载了哪些插件 DLL；在崩溃上下文里附加<b>当前执行的插件名</b>：</p>
+<pre><code>thread_local std::string tls_current_plugin;
+void setCurrentPlugin(std::string_view name) { tls_current_plugin = name; }
+// crash handler 里读取并写进转储附加数据</code></pre>
+<p>插件版本信息也写进转储，便于对应到具体构建。</p>
+
+<h3>3.7 崩溃处理器选择</h3>
+<table>
+<tr><th>方案</th><th>适用</th></tr>
+<tr><td>Google Crashpad</td><td>跨平台（Win/Mac/Linux），功能完整，推荐</td></tr>
+<tr><td>Google Breakpad</td><td>老牌，Crashpad 前身</td></tr>
+<tr><td>Windows WER / MiniDumpWriteDump</td><td>仅 Windows，系统级集成</td></tr>
+<tr><td>Backward-cpp</td><td>轻量，开发期打印堆栈，不适合线上收集</td></tr>
+</table>
+
+<h3>3.8 线上崩溃的闭环</h3>
+<p>聚合（相同堆栈合并）→ 告警（新崩溃/突增通知）→ 定位（符号化堆栈）→ 修复验证 → 回归（转成自动化测试用例）。</p>
+
+<h2 id="s4">4. 三者协同关系</h2>
+<pre><code>        构建系统
+           │ 产出：二进制 + 符号文件 + 版本号
+           ├──────────────┐
+           ↓              ↓
+        测试体系      崩溃符号库
+           │              │
+     测试不过不发布    线上崩溃能解析
+           │              │
+           └──────┬───────┘
+                  ↓
+            崩溃 → 符号化 → 定位 → 修复 → 补测试 → 重新构建</code></pre>
+<ul>
+<li><b>构建</b>为测试提供可重复产物，为崩溃分析提供符号</li>
+<li><b>测试</b>减少线上 bug，崩溃案例反过来补充测试用例</li>
+<li><b>崩溃检查</b>发现测试没覆盖的问题，反馈给构建和测试</li>
+</ul>
+<p>三者必须一起设计——单独的任何一个都不完整。</p>
+
+<h2 id="s5">5. CI 流水线整合</h2>
+<pre><code>build:  cmake -B build -DCMAKE_BUILD_TYPE=Release
+        cmake --build build --parallel
+        python tools/archive_symbols.py build/bin
+test:   ctest --test-dir build --output-on-failure
+sanitize:
+        cmake -B build-asan -DENABLE_ASAN=ON -DCMAKE_BUILD_TYPE=Debug
+        cmake --build build-asan --parallel
+        ctest --test-dir build-asan --output-on-failure</code></pre>
+
+<h2 id="s6">6. 落地优先级</h2>
+<pre><code>第 1 步：构建系统骨架（统一编译选项 + 插件注册函数 + 版本注入）
+第 2 步：测试框架接入 + core 层单元测试
+第 3 步：插件生命周期测试 + 集成测试
+第 4 步：Sanitizer 构建进 CI
+第 5 步：crashpad 接入 + 符号归档流程
+第 6 步：崩溃聚合/告警闭环</code></pre>
+<div class="tip"><b>先做 1~3</b>，能让你"敢改代码"；<b>再做 4~5</b>，能让你"线上可查"；<b>最后做 6</b>，是规模上来后的运营能力。</div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文与插件架构系列配套：架构解决"怎么组织"，划分解决"边界在哪"，本文解决"怎么稳定交付"。</p>
+
+</main>
+</div>
+</body>
+</html>

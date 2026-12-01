@@ -1,0 +1,69 @@
+cmake_minimum_required(VERSION 3.20)
+project(CppBootstrap VERSION 0.1.0 LANGUAGES CXX)
+
+# ========== 全局 C++ 标准 ==========
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# ========== 加载外层设施模块 ==========
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(CompilerOptions)
+include(Sanitizers)
+include(Plugin)
+
+# ========== 统一输出目录 ==========
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+# ========== 注入版本信息（供 core 使用） ==========
+execute_process(
+  COMMAND git rev-parse --short HEAD
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  OUTPUT_VARIABLE GIT_COMMIT_HASH
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET
+)
+if(NOT GIT_COMMIT_HASH)
+  set(GIT_COMMIT_HASH "unknown")
+endif()
+add_compile_definitions(
+  APP_VERSION="${PROJECT_VERSION}"
+  GIT_COMMIT_HASH="${GIT_COMMIT_HASH}"
+)
+message(STATUS "Building ${PROJECT_NAME} v${PROJECT_VERSION} (${GIT_COMMIT_HASH})")
+
+# ========== core 库 ==========
+add_library(core SHARED
+  core/src/application.cpp
+  core/src/service_registry.cpp
+  core/src/plugin_manager.cpp
+)
+add_library(core::core ALIAS core)
+target_include_directories(core
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+  PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/internal
+)
+target_compile_definitions(core PRIVATE CORE_BUILDING)
+target_link_libraries(core PUBLIC project_options)
+
+# ========== 插件（用选项控制） ==========
+option(BUILD_PLUGIN_NETWORK "Build the network demo plugin" ON)
+if(BUILD_PLUGIN_NETWORK)
+  add_subdirectory(plugins/network)
+endif()
+
+# ========== 可执行文件 ==========
+add_executable(app core/src/main.cpp)
+target_link_libraries(app PRIVATE core::core)
+
+# ========== 测试 ==========
+option(BUILD_TESTING "Build the testing tree" ON)
+if(BUILD_TESTING)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

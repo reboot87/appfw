@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>C++ 工程规范：从顶级开源项目提炼的 DO 与 DON'T</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --red: #a32d2d; --red-bg: #fcebeb;
+    --blue-bg: #e6f1fb; --gray-bg: #f1efe8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1280px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 12px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+        padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .do { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+        margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .do b { color: var(--green); }
+  .dont { background: var(--red-bg); border-left: 3px solid var(--red); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .dont b { color: var(--red); }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .quote { background: var(--gray-bg); padding: 16px 20px; border-radius: 8px; margin: 20px 0;
+           font-size: 15px; line-height: 2; }
+  ul { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 使用方法</a>
+  <a href="#s1">1. 应当遵守的规范</a>
+  <a href="#s11">1.1 资源与所有权</a>
+  <a href="#s12">1.2 接口与类型安全</a>
+  <a href="#s13">1.3 生命周期与指针</a>
+  <a href="#s14">1.4 并发</a>
+  <a href="#s15">1.5 错误处理</a>
+  <a href="#s16">1.6 性能</a>
+  <a href="#s17">1.7 工程化</a>
+  <a href="#s2">2. 禁止的操作</a>
+  <a href="#s3">3. 项目—规范映射</a>
+  <a href="#s4">4. 工具链落地</a>
+  <a href="#s5">5. Code Review 清单</a>
+  <a href="#s6">6. 速记口诀</a>
+</nav>
+<main>
+
+<h1>从顶级 C++ 开源项目提炼的工程规范</h1>
+<p class="subtitle">以 GitHub 上一流的 C++ 应用为「活体教材」，总结应当遵守的准则（DO）与禁止的操作（DON'T）。主干参考 C++ Core Guidelines，融合 LLVM、Qt/KDE、Chromium、Google 的工程实践。</p>
+
+<h2 id="s0">0. 使用方法：如何把这些项目当教材读</h2>
+
+<h3>0.1 教材分工</h3>
+<table>
+<tr><th>想学的规范类型</th><th>首选教材</th><th>次选教材</th></tr>
+<tr><td>RAII、所有权、类型安全</td><td><code>llvm/llvm-project</code>、<code>qt/qtbase</code></td><td><code>ClickHouse/ClickHouse</code></td></tr>
+<tr><td>接口设计、ABI 稳定</td><td><code>qt/qtbase</code>（Pimpl 典范）</td><td><code>KDE/plasma-desktop</code></td></tr>
+<tr><td>并发与线程模型</td><td><code>ClickHouse</code>、<code>facebook/rocksdb</code></td><td><code>envoyproxy/envoy</code></td></tr>
+<tr><td>错误处理与异常安全</td><td><code>llvm/llvm-project</code>、Qt</td><td><code>ONLYOFFICE/DocumentServer</code></td></tr>
+<tr><td>性能优化与零开销</td><td><code>ClickHouse</code>、<code>duckdb/duckdb</code></td><td><code>ggml-org/llama.cpp</code></td></tr>
+<tr><td>构建系统与工程化</td><td><code>Kitware/CMake</code>、<code>ninja-build/ninja</code></td><td><code>llvm/llvm-project</code></td></tr>
+<tr><td>代码风格与格式化</td><td><code>llvm</code>、KDE、Godot</td><td><code>chromium/chromium</code></td></tr>
+<tr><td>测试与可诊断性</td><td><code>godotengine/godot</code>、<code>Kitware/VTK</code></td><td><code>opencv/opencv</code></td></tr>
+</table>
+
+<h3>0.2 阅读顺序（五步法）</h3>
+<ol>
+<li><b>先读规约</b>：仓库根目录 <code>CONTRIBUTING.md</code>、<code>docs/</code>，以及 <code>.clang-format</code>、<code>.clang-tidy</code>。</li>
+<li><b>再看构建</b>：<code>CMakeLists.txt</code> / <code>BUILD.gn</code>，看目标划分、头文件暴露、编译选项。</li>
+<li><b>进核心模块</b>：只读一个子系统（如 LLVM 的 <code>llvm/lib/Support</code>）。</li>
+<li><b>对照测试</b>：同一模块的 unittest，看边界条件与错误路径。</li>
+<li><b>查 CI 配置</b>：<code>.github/workflows/</code> 里的 lint、sanitizer、静态分析——<b>规范真正的落地形态在这里</b>。</li>
+</ol>
+
+<h3>0.3 权威规范原文</h3>
+<ul>
+<li><a href="https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines">C++ Core Guidelines</a></li>
+<li><a href="https://llvm.org/docs/CodingStandards.html">LLVM Coding Standards</a></li>
+<li><a href="https://google.github.io/styleguide/cppguide.html">Google C++ Style Guide</a></li>
+<li><a href="https://wiki.qt.io/Qt_Coding_Style">Qt Coding Style</a> · <a href="https://community.kde.org/Policies/CodingStyle">KDE Coding Style</a></li>
+</ul>
+
+<h2 id="s1">1. 应当遵守的规范（DO）</h2>
+
+<h3 id="s11">1.1 资源与所有权</h3>
+<div class="do"><b>DO-01｜RAII</b>：所有动态资源在构造时获取、析构时释放。提前 return、抛异常也能自动释放。对比 <code>FILE* f=fopen(); fclose(f);</code> → 用 <code>std::ifstream f{name}</code>、<code>std::lock_guard</code>。出处：LLVM <code>raw_fd_ostream</code>、ClickHouse <code>ScopeGuard</code>。（P.8 / I.8 / R）</div>
+<div class="do"><b>DO-02｜所有权显式表达</b>：独占转移用 <code>unique_ptr&lt;T&gt;</code>，共享用 <code>shared_ptr&lt;T&gt;</code>，借用用 <code>T*</code>/<code>T&amp;</code> 并注明不拥有。（I.11 / F.26 / F.27 / R.20）</div>
+<div class="do"><b>DO-03｜用标准库容器</b>代替手写动态数组：<code>vector</code>/<code>string</code>/<code>array</code> 自带正确拷贝、移动、析构语义。出处：LLVM <code>SmallVector</code>。（P.11 / SL.con）</div>
+<div class="do"><b>DO-04｜Rule of Five</b>：定义了析构、拷贝构造/赋值、移动构造/赋值之一，就要把五个都想清楚，或显式 <code>= delete</code>。（C.20 / R.11）</div>
+
+<h3 id="s12">1.2 接口与类型安全</h3>
+<div class="do"><b>DO-05｜接口强类型</b>：避免 <code>void*</code> 和裸 <code>int</code> 表达语义，用带语义的类型（<code>QPoint</code>、<code>std::chrono::milliseconds</code>）。（I.1 / I.4）</div>
+<div class="do"><b>DO-06｜指针契约</b>：不可为空用 <code>not_null&lt;T&gt;</code>，数组范围用 <code>span&lt;const T&gt;</code> 保留长度。（I.12 / I.13 / P.6）</div>
+<div class="do"><b>DO-07｜前置/后置条件</b>：用 <code>Expects()</code>/<code>Ensures()</code> 显式声明，而非普通注释。（I.5–I.8）</div>
+<div class="do"><b>DO-08｜模板用 concepts 约束</b>：让错误发生在实例化点且信息可读。（I.9 / T）</div>
+<div class="do"><b>DO-09｜参数 ≤ 4 个</b>，相邻同类型参数要可区分；用参数对象替代长列表。出处：Qt <code>QStyleOption</code>。（I.23 / I.24）</div>
+<div class="do"><b>DO-10｜Pimpl 稳定 ABI</b>：库边界用私有实现指针隔离变化。出处：Qt <code>Q_D</code>/<code>Q_Q</code>。（I.27）</div>
+
+<h3 id="s13">1.3 生命周期与指针</h3>
+<div class="do"><b>DO-11</b>：绝不返回局部对象的指针或引用。（F.43）</div>
+<div class="do"><b>DO-12</b>：区分「拥有者指针」与「观察者指针」，默认裸指针不拥有。出处：Chromium <code>raw_ptr</code>/<code>scoped_refptr</code>。</div>
+<div class="do"><b>DO-13</b>：非空假设由类型或断言保证，不靠注释。</div>
+
+<h3 id="s14">1.4 并发</h3>
+<div class="do"><b>DO-14｜不可变优先</b>：共享可变状态必须有明确同步。常量不会数据竞争。（P.10）</div>
+<div class="do"><b>DO-15｜RAII 锁</b>：<code>lock_guard</code>/<code>unique_lock</code>/<code>scoped_lock</code>，禁止裸 <code>lock()</code>/<code>unlock()</code>。（I.7 / CP.20）</div>
+<div class="do"><b>DO-16｜跨线程 lambda 按值捕获</b>，禁止按引用捕获局部变量。（F.53 / CP.9）</div>
+<div class="do"><b>DO-17</b>：避免非 const 全局变量与复杂单例。（I.2 / I.3）</div>
+
+<h3 id="s15">1.5 错误处理</h3>
+<div class="do"><b>DO-18｜用异常或 Expected</b> 表达「函数无法完成承诺的任务」。LLVM 用 <code>Expected&lt;T&gt;</code>/<code>Error</code>，现代项目用 <code>std::expected</code>（C++23）。（I.10 / E）</div>
+<div class="do"><b>DO-19</b>：资源清理走 RAII，错误路径不放过任何已获取资源。</div>
+<div class="do"><b>DO-20</b>：不忽略重要错误返回值，用 <code>[[nodiscard]]</code> 标记。</div>
+
+<h3 id="s16">1.6 性能</h3>
+<div class="do"><b>DO-21｜零开销抽象</b>：不为不用的特性付费。出处：ClickHouse/DuckDB 模板 + SIMD。（P.9 / P.10 / Per）</div>
+<div class="do"><b>DO-22</b>：小且时间敏感的函数才用 <code>inline</code>，优先让编译器内联。（F.5）</div>
+<div class="do"><b>DO-23｜参数传递</b>：廉价拷贝类型按值，其余按 <code>const&amp;</code>，需移动按 <code>T&amp;&amp;</code>。（F.16 / F.18）</div>
+<div class="do"><b>DO-24</b>：优先标准库与成熟基础库，不重复造轮子。（P.13）</div>
+
+<h3 id="s17">1.7 工程化与可维护性</h3>
+<div class="do"><b>DO-25</b>：用构建系统声明依赖，不靠手动拷贝头文件或全局变量。</div>
+<div class="do"><b>DO-26</b>：接入 clang-format + clang-tidy，把风格固化为配置。</div>
+<div class="do"><b>DO-27</b>：CI 跑 Sanitizer（ASan/UBSan/TSan）与静态分析。</div>
+<div class="do"><b>DO-28</b>：头文件自包含——每个 <code>.h</code> 单独编译能通过。</div>
+
+<h2 id="s2">2. 禁止的操作（DON'T）</h2>
+<table>
+<tr><th style="width:90px">编号</th><th>禁止的操作</th><th>危害</th><th>正确做法</th></tr>
+<tr><td>DON'T-01</td><td>裸 <code>new</code>/<code>delete</code></td><td>泄漏、重复释放、异常失效</td><td><code>make_unique</code>/容器</td></tr>
+<tr><td>DON'T-02</td><td><code>malloc/free</code> 搭配 C++ 对象</td><td>构造/析构不执行，UB</td><td><code>new</code> 或标准容器</td></tr>
+<tr><td>DON'T-03</td><td>裸指针转移所有权</td><td>所有权不明，双重释放</td><td><code>unique_ptr</code> 按值传递</td></tr>
+<tr><td>DON'T-04</td><td>返回局部对象地址/引用</td><td>悬垂，UB</td><td>按值返回或 <code>unique_ptr</code></td></tr>
+<tr><td>DON'T-05</td><td><code>delete</code> 后继续访问</td><td>悬垂访问，UB</td><td>置 nullptr 或用智能指针</td></tr>
+<tr><td>DON'T-06</td><td>数组退化为 <code>T*</code> 丢失长度</td><td>越界、溢出</td><td><code>span</code>/<code>vector</code></td></tr>
+<tr><td>DON'T-07</td><td><code>void*</code> 做通用接口</td><td>丢失类型安全</td><td>模板、concepts、强类型</td></tr>
+<tr><td>DON'T-08</td><td>手写 <code>lock()</code>/<code>unlock()</code></td><td>异常/return 导致死锁</td><td><code>lock_guard</code></td></tr>
+<tr><td>DON'T-09</td><td>异步 lambda 按引用捕获</td><td>悬垂引用、数据竞争</td><td>按值捕获或 <code>shared_ptr</code></td></tr>
+<tr><td>DON'T-10</td><td>可变全局变量传状态</td><td>隐藏依赖、竞争</td><td>显式参数或受控单例</td></tr>
+<tr><td>DON'T-11</td><td>忽略错误码/异常</td><td>静默失败、错误结果</td><td><code>Expected</code>/异常/<code>nodiscard</code></td></tr>
+<tr><td>DON'T-12</td><td>用异常做正常控制流</td><td>性能差、逻辑混乱</td><td>返回值表达预期分支</td></tr>
+<tr><td>DON'T-13</td><td>析构函数抛异常</td><td>栈展开时 terminate</td><td>析构中捕获处理</td></tr>
+<tr><td>DON'T-14</td><td>资源类未定义拷贝/移动语义就入容器</td><td>浅拷贝、双释放</td><td>Rule of Five 或 <code>= delete</code></td></tr>
+<tr><td>DON'T-15</td><td><code>const_cast</code> 去除 const 修改对象</td><td>修改真 const 对象 UB</td><td>从源头设计正确 const</td></tr>
+<tr><td>DON'T-16</td><td>C 风格强制转换 <code>(T)x</code></td><td>混淆转换语义</td><td><code>static_cast</code> 等</td></tr>
+<tr><td>DON'T-17</td><td>未初始化变量/依赖求值顺序</td><td>UB，结果不可预测</td><td>全部初始化，避免副作用</td></tr>
+<tr><td>DON'T-18</td><td>魔数表达长度/单位/状态</td><td>可读性差、易错</td><td>常量、枚举、<code>chrono</code></td></tr>
+<tr><td>DON'T-19</td><td>过早优化牺牲接口清晰度</td><td>难维护、易错</td><td>先度量，再优化热点</td></tr>
+<tr><td>DON'T-20</td><td>头文件定义非 inline 全局符号</td><td>ODR 违反、链接冲突</td><td><code>inline</code> 或放 <code>.cpp</code></td></tr>
+<tr><td>DON'T-21</td><td>跨 ABI 暴露 STL 容器</td><td>编译器/版本 ABI 不兼容</td><td>Pimpl + 稳定 C 接口</td></tr>
+<tr><td>DON'T-22</td><td>忽略编译警告</td><td>警告常是潜在 bug</td><td><code>-Wall -Wextra -Werror</code></td></tr>
+<tr><td>DON'T-23</td><td>头文件 <code>using namespace std;</code></td><td>名字冲突</td><td>限定名或仅在 .cpp</td></tr>
+<tr><td>DON'T-24</td><td>assert 当运行时错误检查</td><td>Release 下被移除</td><td>运行时用 <code>Expects</code>/异常</td></tr>
+</table>
+
+<h2 id="s3">3. 项目 → 规范映射速查表</h2>
+<table>
+<tr><th>项目</th><th>最能学到什么</th></tr>
+<tr><td><code>llvm/llvm-project</code></td><td>RAII、<code>StringRef</code>/<code>ArrayRef</code>、<code>Expected/Error</code>、断言体系、构建与 CI</td></tr>
+<tr><td><code>qt/qtbase</code></td><td>Pimpl、信号槽、对象所有权、API 设计、元对象体系</td></tr>
+<tr><td><code>ClickHouse</code></td><td>高性能模板、SIMD、线程池、零拷贝、内存管理</td></tr>
+<tr><td><code>duckdb/duckdb</code></td><td>向量化执行、现代 C++ 接口、异常安全</td></tr>
+<tr><td><code>facebook/rocksdb</code></td><td>并发控制、RAII 封装、性能敏感代码</td></tr>
+<tr><td><code>envoyproxy/envoy</code></td><td>异步网络、线程模型、可观测性</td></tr>
+<tr><td><code>ggml-org/llama.cpp</code></td><td>极简依赖、跨平台编译、C/C++ 混合、手动内存优化</td></tr>
+<tr><td><code>godotengine/godot</code></td><td>引擎架构、C++ 风格指南、测试体系</td></tr>
+<tr><td>Blender / Krita / Aseprite</td><td>C/C++ 混合、GUI 应用结构、图像管线</td></tr>
+<tr><td><code>CMake</code> / <code>ninja</code></td><td>构建系统本身的设计、依赖管理</td></tr>
+</table>
+
+<h2 id="s4">4. 工具链落地：把规范固化成配置</h2>
+<h3>4.1 .clang-format</h3>
+<pre><code>BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+BreakBeforeBraces: Allman
+AllowShortFunctionsOnASingleLine: None
+SortIncludes: true</code></pre>
+
+<h3>4.2 .clang-tidy（对应上面多数规则）</h3>
+<pre><code>Checks: &gt;
+  bugprone-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*'</code></pre>
+<p>重点启用项：<code>cppcoreguidelines-owning-memory</code>（DON'T-01/03）、<code>pro-bounds-array-to-pointer-decay</code>（DON'T-06）、<code>pro-type-const-cast</code>（DON'T-15）、<code>pro-type-cstyle-cast</code>（DON'T-16）、<code>bugprone-use-after-move</code>（DON'T-05）、<code>bugprone-exception-escape</code>（DON'T-13）、<code>modernize-use-nodiscard</code>（DO-20）。</p>
+
+<h3>4.3 Sanitizer（运行时检查）</h3>
+<pre><code>cmake -S . -B build-asan \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+cmake --build build-asan -j
+ctest --test-dir build-asan --output-on-failure</code></pre>
+<p><b>ASan</b> 捕获 use-after-free/越界/泄漏；<b>UBSan</b> 捕获未定义行为；<b>TSan</b> 捕获数据竞争。</p>
+
+<div class="tip">CI 门禁建议：三个并行 job —— <code>clang-format --dry-run --Werror</code>（格式）、<code>run-clang-tidy</code>（静态）、<code>ASan/UBSan + ctest</code>（运行时）。Chromium、LLVM、ClickHouse 的 CI 都是这个结构。</div>
+
+<h2 id="s5">5. Code Review 检查清单</h2>
+<ul>
+<li>资源是否全部由 RAII 管理？有没有裸 <code>new/delete</code>？</li>
+<li>所有权的转移/借用是否在接口上表达清楚？</li>
+<li>指针/引用是否可能为空或悬垂？有没有 <code>not_null</code>/<code>span</code> 保护？</li>
+<li>锁是否用 RAII 包装？异步 lambda 是否按值捕获？</li>
+<li>错误路径是否都处理了？有没有被忽略的返回值？</li>
+<li>参数传递方式是否符合值 / <code>const&amp;</code> / <code>&amp;&amp;</code> 的规则？</li>
+<li>是否存在 C 风格转换、<code>const_cast</code>、魔数？</li>
+<li>头文件是否自包含？是否污染了命名空间？</li>
+<li>析构函数是否 noexcept？资源类是否遵守 Rule of Five？</li>
+<li>编译是否 <code>-Wall -Wextra -Werror</code> 通过？CI 是否跑 sanitizer？</li>
+</ul>
+
+<h2 id="s6">6. 速记口诀</h2>
+<div class="quote">
+资源 RAII，所有权显式；类型要强，接口要窄。<br>
+不返回局部址，不裸锁不裸 new；不吞错误不迷信 assert。<br>
+常量优先，零开销为先；警告即错误，CI 守门。
+</div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">文档基于 C++ Core Guidelines、LLVM Coding Standards、Qt/KDE/Google/Chromium 风格指南，以及上述 GitHub 项目的工程实践整理。</p>
+
+</main>
+</div>
+</body>
+</html>

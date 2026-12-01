@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件化大一统架构：core.dll + 按需插件</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .bad { background: var(--red-bg); border-left: 3px solid var(--red); padding: 10px 14px;
+         margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 四条铁律</a>
+  <a href="#s1">1. core 与插件职责</a>
+  <a href="#s2">2. 头文件分层</a>
+  <a href="#s21">2.1 目录结构</a>
+  <a href="#s22">2.2 引用规则</a>
+  <a href="#s23">2.3 稳定头文件纪律</a>
+  <a href="#s3">3. 插件接口设计</a>
+  <a href="#s4">4. 服务注册表</a>
+  <a href="#s5">5. 加载与生命周期</a>
+  <a href="#s6">6. ABI 边界规则</a>
+  <a href="#s7">7. 版本协商</a>
+  <a href="#s8">8. 与 Qt 的对应</a>
+  <a href="#s9">9. 反模式</a>
+  <a href="#s10">10. 落地顺序</a>
+</nav>
+<main>
+
+<h1>插件化大一统架构：core.dll + 按需插件</h1>
+<p class="subtitle">核心最小化，其余能力做成插件。重点回答：core.dll 放什么、插件放什么、插件该引用哪些头文件、跨 DLL 边界怎么传数据。</p>
+
+<h2 id="s0">0. 架构原则（四条铁律）</h2>
+<div class="rule"><b>1. 依赖单向</b>：插件 → core，core 绝不反向依赖任何插件。core 只认识接口，不认识实现。</div>
+<div class="rule"><b>2. 接口在 core，实现可插拔</b>：core 定义 <code>ILogger</code>/<code>IConfig</code>/<code>IEventBus</code> 接口；实现可以是 core 内置，也可以是插件提供——这就是"类似 Qt 的意义"。</div>
+<div class="rule"><b>3. 头文件分层公开</b>：插件只能 <code>#include &lt;core/...&gt;</code> 下的稳定头文件；core 内部头文件不对外暴露。</div>
+<div class="rule"><b>4. 跨 DLL 只传稳定类型</b>：不传 STL 容器、不传自定义类对象、不跨边界分配/释放内存。</div>
+
+<h2 id="s1">1. core.dll 放什么 / 插件放什么</h2>
+<h3>core.dll（最小内核）</h3>
+<table>
+<tr><th>能力</th><th>为什么必须在 core</th></tr>
+<tr><td>基础类型与导出宏</td><td>所有插件都要用，必须唯一来源</td></tr>
+<tr><td>插件管理器</td><td>加载、卸载、生命周期调度</td></tr>
+<tr><td>服务注册表</td><td>插件之间解耦通信的中枢</td></tr>
+<tr><td>事件总线</td><td>发布订阅，插件间零直接依赖</td></tr>
+<tr><td>对象生命周期 / allocator</td><td>统一内存策略，避免跨 DLL 释放</td></tr>
+<tr><td>日志、配置、错误处理</td><td>所有模块都要用，且必须在插件加载前就绪</td></tr>
+<tr><td>定时器 / 任务调度</td><td>基础设施，插件普遍依赖</td></tr>
+<tr><td>IO 抽象</td><td>统一文件、路径、流</td></tr>
+</table>
+<p><b>判断标准</b>：某个能力被 3 个以上插件依赖，且本身没有业务含义 → 进 core。</p>
+<h3>插件（按需装载）</h3>
+<p>UI 组件、网络协议实现、序列化格式适配器、业务功能模块、<b>第三方库集成</b>（隔离在插件里避免污染 core ABI）、平台特定实现。</p>
+<div class="tip"><b>粒度建议</b>：按"可独立启用/禁用的能力域"划分，不要按类划分。太细依赖爆炸，太粗失去按需意义。</div>
+
+<h2 id="s2">2. 头文件分层：插件该引用什么（核心问题）</h2>
+
+<h3 id="s21">2.1 目录结构</h3>
+<pre><code>project/
+├── include/                      # 唯一对外暴露的头文件根
+│   └── core/                     # 插件唯一可引用的目录
+│       ├── core_api.h            # 导出宏、版本宏、基础类型
+│       ├── types.h               # Span、StringView 等稳定类型
+│       ├── plugin.h              # IPlugin 接口 + 插件描述
+│       ├── service_registry.h    # 服务注册/查询
+│       ├── event_bus.h           # 事件总线
+│       ├── logger.h              # ILogger 接口
+│       ├── config.h              # IConfig 接口
+│       └── error.h               # 错误类型
+├── core/
+│   ├── src/                      # core 实现（.cpp 不对外）
+│   └── internal/                 # core 内部头文件，插件不可见
+│       ├── plugin_loader_p.h
+│       └── service_registry_p.h
+├── plugins/
+│   ├── network/
+│   │   ├── include/network/      # 该插件的公开头（仅当被其他插件依赖）
+│   │   └── src/
+│   └── ui/
+└── CMakeLists.txt</code></pre>
+
+<h3 id="s22">2.2 引用规则（写进项目约定）</h3>
+<pre><code>// 插件代码里——正确
+#include &lt;core/core_api.h&gt;
+#include &lt;core/plugin.h&gt;
+#include &lt;core/service_registry.h&gt;
+
+// 插件代码里——禁止
+#include "../../core/internal/plugin_loader_p.h"   // 内部头
+#include "core/src/xxx.h"                            // 跨层引用</code></pre>
+<p>在 CMake 里用 <code>PUBLIC</code>/<code>PRIVATE</code> 强制这个边界：</p>
+<pre><code>add_library(core SHARED ${CORE_SOURCES})
+target_include_directories(core
+  PUBLIC  $&lt;BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include&gt;
+  PRIVATE ${CMAKE_SOURCE_DIR}/core/internal
+)
+target_compile_definitions(core PRIVATE CORE_BUILDING)
+
+# 插件自动继承 core 的 PUBLIC include 路径，且看不到 internal
+add_library(plugin_network SHARED ${NETWORK_SOURCES})
+target_link_libraries(plugin_network PRIVATE core)</code></pre>
+<div class="warn"><b>不要复制头文件</b>——通过 include 路径共享，保证唯一版本。</div>
+
+<h3 id="s23">2.3 稳定头文件的内容纪律</h3>
+<ul>
+<li>只声明接口、稳定类型、导出宏</li>
+<li>不放任何内部类的定义</li>
+<li>不放 STL 容器作为接口签名（用自定义 <code>Span</code>/<code>StringView</code> 替代）</li>
+<li>用 Pimpl 隔离实现变化（接口类只有纯虚函数和虚析构）</li>
+<li>每个头文件都要能独立编译通过（自包含）</li>
+</ul>
+
+<h2 id="s3">3. 插件接口设计</h2>
+<h3>3.1 导出宏与稳定类型（core_api.h）</h3>
+<pre><code>#ifdef _WIN32
+  #ifdef CORE_BUILDING
+    #define CORE_API __declspec(dllexport)
+  #else
+    #define CORE_API __declspec(dllimport)
+  #endif
+#else
+  #define CORE_API __attribute__((visibility("default")))
+#endif
+
+#define CORE_API_VERSION 1
+
+namespace core {
+template &lt;class T&gt;
+struct Span {
+  const T* data; size_t size;
+  const T* begin() const { return data; }
+  const T* end() const { return data + size; }
+};
+struct StringView { const char* data; size_t size; };
+}</code></pre>
+
+<h3>3.2 插件接口（plugin.h）</h3>
+<pre><code>namespace core {
+class ServiceRegistry;
+struct PluginInfo {
+  const char* name;
+  int api_version;
+  const char* version;
+  const char* const* dependencies; // nullptr 结尾
+};
+class CORE_API IPlugin {
+public:
+  virtual ~IPlugin() = default;
+  virtual const PluginInfo&amp; info() const = 0;
+  virtual bool initialize(ServiceRegistry&amp; registry) = 0;
+  virtual void shutdown() = 0;
+};
+}
+// 每个插件必须导出的唯一入口：extern "C" 稳定 ABI
+extern "C" CORE_API core::IPlugin* core_create_plugin();
+extern "C" CORE_API void core_destroy_plugin(core::IPlugin* p);</code></pre>
+<div class="tip"><b>为什么用 extern "C"</b>：避免 C++ 名字修饰和 RTTI 跨 DLL 的问题，同时保留 C++ 接口的表达力。这是 Qt 插件和 COM 的共同思路。</div>
+
+<h3>3.3 插件实现示例</h3>
+<pre><code>#include &lt;core/plugin.h&gt;
+#include &lt;core/service_registry.h&gt;
+#include &lt;core/logger.h&gt;
+
+namespace {
+class NetworkPlugin final : public core::IPlugin {
+  core::PluginInfo info_{"network", CORE_API_VERSION, "1.0.0", nullptr};
+  core::ILogger* logger_ = nullptr;
+public:
+  const core::PluginInfo&amp; info() const override { return info_; }
+  bool initialize(core::ServiceRegistry&amp; reg) override {
+    logger_ = reg.acquire&lt;core::ILogger&gt;("core.logger");
+    if (!logger_) return false;
+    logger_-&gt;info("network plugin initialized");
+    reg.registerService("plugin.http_client", &amp;http_client_);
+    return true;
+  }
+  void shutdown() override { /* 释放服务、退订事件、停线程 */ }
+};
+}
+extern "C" CORE_API core::IPlugin* core_create_plugin() { return new NetworkPlugin(); }
+extern "C" CORE_API void core_destroy_plugin(core::IPlugin* p) { delete p; }</code></pre>
+
+<h2 id="s4">4. 服务注册表："需要什么就放什么插件"的实现</h2>
+<pre><code>class CORE_API ServiceRegistry {
+public:
+  template &lt;class Interface&gt; Interface* acquire(const char* name);
+  template &lt;class Interface&gt; void registerService(const char* name, Interface* impl);
+  template &lt;class Interface&gt; void releaseService(const char* name);
+};</code></pre>
+<ul>
+<li>插件只依赖接口（头文件来自 core），<b>不依赖提供服务的那个插件</b></li>
+<li>谁提供服务在运行时决定——core 内置 logger 可以被插件提供的高级 logger 替换，其他插件无感</li>
+<li>服务有引用计数，插件卸载时释放，core 保证所有使用者释放后才销毁服务</li>
+</ul>
+<p><b>通信路径优先级</b>：同步调用 → 服务注册表；异步通知 → 事件总线；插件间禁止直接 include 其他插件头文件。</p>
+
+<h2 id="s5">5. 插件加载与生命周期</h2>
+<pre><code>扫描插件目录 → 读取元数据 → 版本协商 → 拓扑排序（按依赖定加载顺序）
+  → LoadLibrary → core_create_plugin() → initialize(registry)
+  → 运行中通过服务/事件协作
+  → shutdown() → core_destroy_plugin() → FreeLibrary</code></pre>
+<table>
+<tr><th>阶段</th><th>允许</th><th>禁止</th></tr>
+<tr><td>initialize</td><td>注册服务、订阅事件、创建资源</td><td>调用其他未初始化插件的服务</td></tr>
+<tr><td>运行中</td><td>正常使用服务</td><td>直接 delete 别人的对象</td></tr>
+<tr><td>shutdown</td><td>释放服务、退订、停线程</td><td>抛出跨 DLL 的异常</td></tr>
+</table>
+<div class="warn"><b>热卸载前提</b>：所有资源在 shutdown 里释放干净，且没有线程还在插件代码里跑。建议先不做热卸载，只做"重启生效"。</div>
+
+<h2 id="s6">6. ABI 边界规则（什么能传、什么不能传）</h2>
+<table>
+<tr><th>类型</th><th>能否跨 DLL</th><th>说明</th></tr>
+<tr><td>基础类型 int/double/bool</td><td>✅</td><td>安全</td></tr>
+<tr><td>const char* + 长度</td><td>✅</td><td>调用方保证生命周期</td></tr>
+<tr><td>自定义 Span / StringView</td><td>✅</td><td>不拥有内存，安全</td></tr>
+<tr><td>接口指针（纯虚类）</td><td>✅</td><td>虚函数调用跨 DLL 安全</td></tr>
+<tr><td>std::string / std::vector</td><td>❌</td><td>不同 CRT 堆不兼容，析构会崩</td></tr>
+<tr><td>C++ 异常</td><td>❌</td><td>不要跨 DLL 边界传播</td></tr>
+<tr><td>STL 迭代器 / lambda</td><td>❌</td><td>ABI 不稳定</td></tr>
+<tr><td>自定义类对象（按值）</td><td>❌</td><td>布局随编译器变化</td></tr>
+</table>
+<p><b>内存规则</b>：谁分配谁释放。core 接口需要返回数据时，用 core 的 allocator 分配并提供配套释放函数。</p>
+
+<h2 id="s7">7. 版本协商与依赖</h2>
+<pre><code>static core::PluginInfo info_{
+  "network", CORE_API_VERSION, "1.2.0", nullptr
+};</code></pre>
+<ul>
+<li><code>api_version &gt; CORE_API_VERSION</code> → 拒绝（插件需要更新的 core）</li>
+<li><code>api_version &lt; CORE_API_VERSION</code> → 可加载（向后兼容），或按策略拒绝</li>
+<li>依赖的插件不存在 → 拒绝并给出明确日志</li>
+</ul>
+<div class="warn"><b>API 版本纪律</b>：新增接口/末尾新增虚函数 → 小版本递增；删除或修改虚函数签名 → 大版本递增；永远不要在中间插入虚函数（会改变虚表顺序）。</div>
+
+<h2 id="s8">8. 与 Qt 模式的对应关系</h2>
+<table>
+<tr><th>Qt 概念</th><th>本方案对应</th></tr>
+<tr><td><code>QCoreApplication</code></td><td>core.dll 的运行时</td></tr>
+<tr><td><code>QPluginLoader</code></td><td>插件管理器</td></tr>
+<tr><td>纯虚接口 + <code>Q_DECLARE_INTERFACE</code></td><td><code>IPlugin</code> + 服务注册表</td></tr>
+<tr><td>moc 元对象 / 信号槽</td><td>事件总线（发布订阅）</td></tr>
+<tr><td>Qt 核心模块 vs 插件模块</td><td>core.dll vs 插件 DLL</td></tr>
+<tr><td>PyQt/PySide 绑定</td><td>core 的 C API 边界</td></tr>
+</table>
+<p>Qt 用 moc 生成元对象信息做运行时类型识别；本方案用 <code>PluginInfo</code> 元数据 + 服务名字符串达到同样目的，更轻量、不依赖代码生成工具。</p>
+
+<h2 id="s9">9. 反模式（避坑清单）</h2>
+<div class="bad">1. core 里 <code>#include</code> 插件头文件 —— 依赖反转，架构立即崩塌</div>
+<div class="bad">2. 接口里用 <code>std::string</code> 做参数 —— 跨 CRT 崩溃，且难查</div>
+<div class="bad">3. 插件之间直接动态库加载 —— 依赖网失控，加载顺序无解</div>
+<div class="bad">4. 没有版本检查就加载 —— ABI 不匹配导致随机崩溃</div>
+<div class="bad">5. 异常跨 DLL 传播 —— 不同编译器异常模型不兼容</div>
+<div class="bad">6. 热卸载不做引用计数 —— 卸载后指针悬垂</div>
+<div class="bad">7. 把第三方库静态链进 core —— 污染 core ABI，版本冲突</div>
+<div class="bad">8. 插件粒度按类划分 —— 插件数量爆炸，管理成本超过收益</div>
+
+<h2 id="s10">10. 落地顺序建议</h2>
+<pre><code>第 1 步：定义 core_api.h（导出宏 + 稳定类型）+ plugin.h（IPlugin）
+第 2 步：实现服务注册表 + 事件总线（core 的核心价值所在）
+第 3 步：实现插件管理器（加载 + 版本检查 + 生命周期）
+第 4 步：把日志/配置做成 core 内置服务，跑通第一个插件
+第 5 步：逐步把现有功能搬进插件，每搬一个验证一次
+第 6 步：最后才考虑热卸载和多语言绑定</code></pre>
+<div class="tip">先做出一个最小闭环（core + 1 个插件 + 1 个服务），比设计完美但迟迟不落地重要得多。</div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文与前四份文档配套：规范定底线、技术给手法、技能图谱补能力域、项目清单查漏，本文定架构。</p>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 0 环境就绪手册</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 240px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .ok { color: var(--green); } .miss { color: var(--red); }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 本机现状检测</a>
+  <a href="#s1">1. 编译环境</a>
+  <a href="#s2">2. 构建环境</a>
+  <a href="#s3">3. 测试环境</a>
+  <a href="#s4">4. 崩溃定位</a>
+  <a href="#s5">5. 环境自检</a>
+  <a href="#s6">6. 验收清单</a>
+  <a href="#s7">7. 就绪后再开发</a>
+</nav>
+<main>
+
+<h1>Day 0 环境就绪手册</h1>
+<p class="subtitle">在写第一行业务代码之前，把编译、构建、测试、崩溃定位四套环境全部就绪并验证通过。配套脚手架配置文件均已生成，可直接构建。</p>
+
+<h2 id="s0">0. 本机现状检测（已实测）</h2>
+<table>
+<tr><th>工具</th><th>状态</th><th>版本</th></tr>
+<tr><td>CMake</td><td class="ok">✅ 已装</td><td>3.31.5</td></tr>
+<tr><td>Git</td><td class="ok">✅ 已装</td><td>2.55.0</td></tr>
+<tr><td>Conan</td><td class="ok">✅ 已装</td><td>2.33.0</td></tr>
+<tr><td>Windows 10 SDK</td><td class="ok">✅ 已装</td><td>C:\Program Files (x86)\Windows Kits\10</td></tr>
+<tr><td><b>编译器（MSVC/GCC/Clang）</b></td><td class="miss">❌ 缺失</td><td>无</td></tr>
+<tr><td><b>Ninja</b></td><td class="miss">❌ 缺失</td><td>无</td></tr>
+<tr><td>vcpkg</td><td class="miss">❌ 缺失</td><td>无（已有 Conan，可不装）</td></tr>
+</table>
+<div class="tip"><b>结论</b>：还差<b>编译器</b>和<b>Ninja</b>就能构建。这是唯一必须补的两项。</div>
+
+<h2 id="s1">1. 编译环境（最优先）</h2>
+<h3>1.1 安装编译器（二选一）</h3>
+<p><b>方案 A：Visual Studio 2022 Build Tools（推荐，Windows 原生）</b></p>
+<pre><code>winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"</code></pre>
+<p>或下载 "Build Tools for Visual Studio 2022"，勾选 <b>使用 C++ 的桌面开发（Desktop development with C++）</b>：MSVC 编译器（cl.exe）、Windows SDK（本机已有）、CMake（本机已有）。</p>
+<p><b>方案 B：LLVM/Clang（跨平台，轻量）</b></p>
+<pre><code>winget install LLVM.LLVM</code></pre>
+<p>装好后 <code>clang-cl</code> 可用于 MSVC 兼容编译。</p>
+<h3>1.2 安装 Ninja（构建加速）</h3>
+<pre><code>winget install Ninja-build.Ninja</code></pre>
+<p>也可从 GitHub Releases 下载 <code>ninja-win.zip</code>，解压后把 <code>ninja.exe</code> 放到 PATH。</p>
+<h3>1.3 验证编译环境</h3>
+<pre><code>cl            # 应显示 Microsoft (R) C/C++ Optimizing Compiler 版本
+ninja --version
+cmake --version</code></pre>
+<div class="warn"><b>关键</b>：安装后<b>必须重开终端</b>让 PATH 生效。若 <code>cl</code> 仍找不到，用 "x64 Native Tools Command Prompt for VS 2022" 终端。</div>
+
+<h2 id="s2">2. 构建环境</h2>
+<pre><code>cd E:/github/apps/cpp-env-bootstrap
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/bin/app.exe</code></pre>
+<h3>脚手架关键设计</h3>
+<table>
+<tr><th>文件</th><th>作用</th></tr>
+<tr><td><code>CMakeLists.txt</code></td><td>顶层，注入版本号 + commit hash，组织 core/插件/测试</td></tr>
+<tr><td><code>cmake/CompilerOptions.cmake</code></td><td>统一编译选项 + <b>CRT 一致性</b>（Debug 全 /MDd，Release 全 /MD）</td></tr>
+<tr><td><code>cmake/Sanitizers.cmake</code></td><td>ASan/UBSan/TSan 开关，独立构建</td></tr>
+<tr><td><code>cmake/Plugin.cmake</code></td><td><code>add_core_plugin()</code> / <code>add_plugin_test()</code> 辅助函数</td></tr>
+<tr><td><code>include/core/</code></td><td>公开稳定头文件（plugin.h / service_registry.h / event_bus.h）</td></tr>
+<tr><td><code>core/src/</code></td><td>core 实现 + main</td></tr>
+<tr><td><code>plugins/network/</code></td><td>示例插件（自注册演示）</td></tr>
+<tr><td><code>tests/</code></td><td>GTest 单元测试 + 插件生命周期测试</td></tr>
+</table>
+<h3>构建产物</h3>
+<pre><code>build/bin/
+├── app.exe              # 主程序
+├── core.dll             # 核心库
+└── plugins/
+    └── network_plugin.dll</code></pre>
+
+<h2 id="s3">3. 测试环境</h2>
+<h3>3.1 单元测试</h3>
+<pre><code>ctest --test-dir build --output-on-failure</code></pre>
+<p>GTest 由 <code>FetchContent</code> 自动拉取，无需手动安装。已含测试：服务注册/获取/释放、插件生命周期、<b>依赖缺失时返回 false 而非崩溃</b>。</p>
+<h3>3.2 Sanitizer 构建（崩溃预防）</h3>
+<pre><code>cmake -S . -B build-asan -DENABLE_ASAN=ON -DENABLE_UBSAN=ON -DCMAKE_BUILD_TYPE=Debug -G Ninja
+cmake --build build-asan
+ctest --test-dir build-asan --output-on-failure</code></pre>
+<div class="warn">Windows + MSVC 支持 <code>/fsanitize=address</code>（ASan），但 UBSan/TSan 主要靠 GCC/Clang。CI 里用 ubuntu-latest 跑 sanitizer job。</div>
+<h3>3.3 测试体系分层（目标）</h3>
+<table>
+<tr><th>层级</th><th>当前脚手架</th><th>后续补齐</th></tr>
+<tr><td>单元测试</td><td>✅</td><td>—</td></tr>
+<tr><td>插件生命周期测试</td><td>✅</td><td>—</td></tr>
+<tr><td>集成测试</td><td>—</td><td>待补</td></tr>
+<tr><td>端到端测试</td><td>—</td><td>待补</td></tr>
+<tr><td>基准测试</td><td>—</td><td>待补（Google Benchmark）</td></tr>
+</table>
+
+<h2 id="s4">4. 崩溃定位</h2>
+<h3>4.1 两个层面</h3>
+<ul>
+<li><b>开发期</b>：Sanitizer + 断言，主动发现</li>
+<li><b>线上</b>：crashpad/breakpad 生成 minidump + 符号服务器解析</li>
+</ul>
+<h3>4.2 脚手架已埋好的钩子</h3>
+<ul>
+<li><code>main.cpp</code> 最前面初始化 <code>CrashHandler</code>（占位实现，含版本 + commit hash）</li>
+<li><code>PluginRegistry::setCurrentPlugin()</code> 记录当前执行插件名 → 崩溃时定位到具体插件</li>
+<li><code>CompilerOptions.cmake</code> 让 Release 也保留 PDB → 符号化必需</li>
+<li><code>tools/archive_symbols.py</code> → CI 自动归档 PDB</li>
+</ul>
+<h3>4.3 线上崩溃链路（后续接入）</h3>
+<pre><code>崩溃 → CrashHandler 捕获 → minidump（含插件列表/当前插件名/版本）
+  → 上传 → 符号服务器用 PDB 解析 → 定位到具体文件行号 + 插件</code></pre>
+<p><b>推荐</b>：Google Crashpad（跨平台、功能完整）。接入时把 <code>main.cpp</code> 的占位 <code>CrashHandler</code> 换成 crashpad 实现，接口已预留。</p>
+<h3>4.4 符号归档（现在就能验证）</h3>
+<pre><code>python tools/archive_symbols.py build/bin build/symbols</code></pre>
+
+<h2 id="s5">5. 环境自检</h2>
+<pre><code>powershell -ExecutionPolicy Bypass -File tools\verify_env.ps1</code></pre>
+<p>输出每项工具状态，缺失项标红。</p>
+
+<h2 id="s6">6. 完整验收清单（全部通过才算 Day 0 完成）</h2>
+<ul>
+<li><code>cl</code> 或 <code>clang-cl</code> 可用（编译器就位）</li>
+<li><code>ninja --version</code> 有输出</li>
+<li><code>cmake -S . -B build -G Ninja</code> 配置成功</li>
+<li><code>cmake --build build</code> 构建成功</li>
+<li><code>./build/bin/app.exe</code> 运行，输出插件加载信息</li>
+<li><code>ctest --test-dir build --output-on-failure</code> 全部通过</li>
+<li>Sanitizer 构建 + 测试通过</li>
+<li><code>python tools/archive_symbols.py</code> 能归档 PDB</li>
+<li>CI workflow 配置完成（push 后自动构建+测试）</li>
+</ul>
+
+<h2 id="s7">7. 环境就绪后再开始开发</h2>
+<pre><code>编译环境（编译器）→ 构建环境（CMake/Ninja）→ 测试环境（GTest/Sanitizer）→ 崩溃定位（crashpad/符号）
+      ↓                    ↓                      ↓                        ↓
+   能编译              能一致地产出            敢改代码                 线上可查</code></pre>
+<p>按 1→2→3→4 顺序补齐，每步用 <code>verify_env.ps1</code> 和实际构建验证。全部通过后，再按前面的插件架构/划分文档开始写业务代码。</p>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本脚手架与前面的架构、划分、外层设施文档配套：那些文档定设计，这里给可执行的落地环境。</p>
+
+</main>
+</div>
+</body>
+</html>

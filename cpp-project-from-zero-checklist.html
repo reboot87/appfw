@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>从 0 到 1 的 C++ 项目：补全清单</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .item { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .item b { color: var(--green); }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">总览</a>
+  <a href="#s1">A. 几乎必备</a>
+  <a href="#s11">A1 错误处理</a>
+  <a href="#s12">A2 配置系统</a>
+  <a href="#s13">A3 日志系统</a>
+  <a href="#s14">A4 序列化协议</a>
+  <a href="#s15">A5 时间时区</a>
+  <a href="#s16">A6 文件系统</a>
+  <a href="#s17">A7 内存策略</a>
+  <a href="#s18">A8 断言诊断</a>
+  <a href="#s19">A9 测试体系</a>
+  <a href="#s110">A10 打包分发</a>
+  <a href="#s2">B. 中大型关键</a>
+  <a href="#s3">C. 场景化按需</a>
+  <a href="#s4">D. 优先级建议</a>
+  <a href="#s5">E. 与已列项对应</a>
+</nav>
+<main>
+
+<h1>从 0 到 1 的 C++ 项目：补全清单</h1>
+<p class="subtitle">你已覆盖 14 项骨架能力。本文只补没列到但绕不开的，按「必备 → 进阶 → 场景化」三层组织，每项给出为什么必须有 → 关键决策点 → 参考实现。</p>
+
+<h2 id="s0">总览：能力版图</h2>
+<div class="tip"><b>已列 14 项</b>：构建系统、第三方库维护、CLI、UI、池化、通信（网络/进程间/进程内）、定时器、架构分层、跨平台、事件驱动、插件、SDK、IO 模型、模板。<br>
+<b>最关键的缺口</b>：错误处理、配置、日志、序列化、时间/路径——这五项决定了项目能不能"看得清、调得动、改得稳"。</div>
+
+<h2 id="s1">A. 几乎必备（不做就会在后期集中爆雷）</h2>
+
+<h3 id="s11">A1. 错误处理体系（最容易被忽略、代价最大）</h3>
+<div class="item"><b>为什么</b>：C++ 没有统一错误约定，各模块各写一套，跨层传递时丢失上下文，排查成本指数上升。<br>
+<b>决策点</b>：错误码 vs 异常 vs <code>Expected&lt;T,E&gt;</code> 的边界（建议：预期分支用 Expected，真正异常用异常，跨 ABI 用错误码）；错误上下文携带（文件/行号、调用链、业务 ID）；异常边界设在事件循环/线程入口，绝不让异常逃出线程。<br>
+<b>参考</b>：LLVM <code>llvm::Error</code>/<code>Expected&lt;T&gt;</code>、C++23 <code>std::expected</code>、tl::expected。</div>
+
+<h3 id="s12">A2. 配置系统</h3>
+<div class="item"><b>为什么</b>：写死在代码里的参数会随项目增长失控；配置是运行期调整行为的唯一入口。<br>
+<b>决策点</b>：优先级（默认 &lt; 配置文件 &lt; 环境变量 &lt; CLI &lt; 远程）；格式选型（JSON/YAML/TOML/INI）；类型安全转换与校验；热更新（文件监听 + 原子替换）；敏感信息不进配置文件。<br>
+<b>参考</b>：<code>nlohmann/json</code>、<code>yaml-cpp</code>、<code>CLI11</code>、LLVM 的 cl 全局选项。</div>
+
+<h3 id="s13">A3. 日志系统</h3>
+<div class="item"><b>为什么</b>：没有结构化日志，线上问题基本无法定位；printf 调试在多线程下输出错乱。<br>
+<b>决策点</b>：分级与按模块分通道；<b>异步落盘</b>（有界队列 + 丢弃策略）；文件轮转；结构化输出（JSON）+ 上下文字段（trace id、线程 id）；编译期裁剪 debug 日志。<br>
+<b>参考</b>：<code>spdlog</code>（异步模式 + fmt）、<code>glog</code>、<code>quill</code>。</div>
+
+<h3 id="s14">A4. 序列化与协议</h3>
+<div class="item"><b>为什么</b>：只要涉及网络、持久化、跨语言，就要定数据格式；选错格式会留下长期性能与兼容债务。<br>
+<b>决策点</b>：JSON（通用/可调试）、Protobuf（强 schema）、FlatBuffers（零拷贝反序列化）、MessagePack（紧凑）；<b>schema 演进与向后兼容</b>（新增/删除字段、类型变更规则）；版本字段内建；字节序与对齐显式约定。<br>
+<b>参考</b>：<code>protobuf</code>、<code>flatbuffers</code>、<code>nlohmann/json</code>、<code>msgpack-c</code>。</div>
+
+<h3 id="s15">A5. 时间、时区与单调时钟</h3>
+<div class="item"><b>为什么</b>：你列了定时器，但定时器正确性依赖时钟选型——用 <code>system_clock</code> 做超时会因系统时间调整失效。<br>
+<b>决策点</b>：<b>单调时钟</b>（<code>steady_clock</code>）用于超时/间隔；系统时钟用于绝对时间点；时区与本地化（C++20 <code>zoned_time</code> 或 date 库）；ISO 8601 解析与精度统一。</div>
+
+<h3 id="s16">A6. 文件系统与路径</h3>
+<div class="item"><b>为什么</b>：你列了跨平台，但路径处理是跨平台坑最集中的地方（分隔符、编码、大小写、长路径）。<br>
+<b>决策点</b>：统一 <code>std::filesystem::path</code>；相对路径基准目录约定；<b>原子写入</b>（写临时 → fsync → rename）；文件锁；UTF-8 路径在 Windows 的处理。</div>
+
+<h3 id="s17">A7. 内存管理策略（整体视角）</h3>
+<div class="item"><b>为什么</b>：池化只是手段之一。项目需要整体策略，否则各模块各用一套互相踩坑。<br>
+<b>决策点</b>：统一 allocator 抽象（STL 兼容）；所有权规范写进约定；内存追踪与泄漏检测（开发期）；OOM 策略（abort 还是降级）；大/小对象、短/长生命周期分别用什么策略。</div>
+
+<h3 id="s18">A8. 断言与诊断设施</h3>
+<div class="item"><b>为什么</b>：断言表达"不可能发生"的前提，是最便宜的自检；crash handler 是线上问题最后的线索。<br>
+<b>决策点</b>：<code>assert</code>/<code>Expects</code> 分工（内部不变量 vs 外部输入校验）；断言失败打印上下文；<b>crash handler + minidump + 符号化</b>（breakpad/crashpad）；仅 Debug 生效的调试宏。<br>
+<b>参考</b>：<code>google/breakpad</code>。</div>
+
+<h3 id="s19">A9. 测试体系</h3>
+<div class="item"><b>为什么</b>：0-1 时觉得"能跑就行"，1-10 时没测试就不敢改代码——最典型的债务。<br>
+<b>决策点</b>：单元 → 集成 → 端到端分层；框架选型（GoogleTest/Catch2/doctest）；<b>fuzz 测试</b>用于解析器/协议处理；基准测试作性能回归防护；测试 fixture/mock/golden file 管理。</div>
+
+<h3 id="s110">A10. 打包、分发与部署</h3>
+<div class="item"><b>为什么</b>：代码能编译不等于用户能用；很多项目卡在"怎么交付"。<br>
+<b>决策点</b>：安装包（CPack/NSIS/WiX/DMG/AppImage）；容器化；静态链接还是随包带动态库；版本命名与发布流程（semver + changelog）；升级机制。</div>
+
+<h2 id="s2">B. 中大型项目关键（规模上来后必须补）</h2>
+<h3>B1. 可观测性（比日志更高一层）</h3>
+<p>日志回答"发生了什么"，可观测性回答"系统现在怎么样"：<b>指标</b>（Prometheus / OpenTelemetry Metrics：QPS、延迟分布、错误率、资源使用）、<b>分布式追踪</b>（OpenTelemetry Trace）、<b>健康检查与就绪探针</b>（区分"活着"和"能服务"）、<b>审计日志</b>。</p>
+
+<h3>B2. 依赖注入与服务生命周期</h3>
+<p>你列了架构分层，但分层是静态结构；运行时对象怎么创建、谁持有、何时销毁是另一套问题。构造时注入依赖；服务注册表/定位器（小心变成全局变量变体）；明确的初始化与关闭顺序；插件依赖的服务由宿主注入。</p>
+
+<h3>B3. 插件系统的深水区</h3>
+<p>你列了插件，但真正难的是：<b>ABI 兼容与版本协商</b>（版本不匹配如何降级/拒绝）；插件依赖解析与加载顺序；<b>热加载/热卸载的资源回收</b>；隔离（崩溃插件不能拖垮宿主）；插件签名与信任。</p>
+
+<h3>B4. SDK 的版本与 ABI 管理</h3>
+<p>你列了 SDK，延伸问题是：<b>导出符号控制</b>（<code>-fvisibility=hidden</code> + 显式导出）；semver 与兼容性承诺；<b>C API 边界</b>（跨语言/编译器稳定，C++ 类留内部）；多语言绑定（Python/Java/C# FFI）；头文件与库版本一致性检查。</p>
+
+<h3>B5. 并发模型的其余部分</h3>
+<p>你列了池化和事件驱动，还缺：<code>future</code>/<code>promise</code>/<code>async</code> 的组合与异常传递；Actor 模型（消息传递避免共享状态）；协程/Fiber（IO 密集更轻）；任务图/DAG 调度；<b>取消与超时传播</b>（请求超时后下游任务都要取消）。</p>
+
+<h3>B6. 缓存策略</h3>
+<p>本地缓存淘汰算法（LRU/LFU/TTL）；缓存一致性（多级缓存、写穿/写回）；击穿/穿透/雪崩防护；与持久化层配合。</p>
+
+<h3>B7. 资源管理与虚拟文件系统</h3>
+<p>配置、图片、着色器、语言包如何打包加载：资源打包进二进制（Qt resource / 自定义 archive）；虚拟文件系统抽象（统一磁盘/内存/压缩包）；按需加载与引用计数；资源热更新。</p>
+
+<h3>B8. 国际化与本地化（i18n / l10n）</h3>
+<p>字符串外置与翻译文件（gettext / Qt Linguist）；本地化格式（数字、日期、货币、排序）；<b>UTF-8 everywhere</b>；从第一天就做，后期改造成本极高。</p>
+
+<h2 id="s3">C. 场景化按需（不是每个项目都需要）</h2>
+<table>
+<tr><th>能力</th><th>什么时候需要</th><th>参考</th></tr>
+<tr><td>嵌入式数据库 / 持久化</td><td>需要本地存储结构化数据</td><td>SQLite、RocksDB、LMDB</td></tr>
+<tr><td>升级与热更新</td><td>在线更新不能停机</td><td>差分更新、双目录切换、灰度、回滚</td></tr>
+<tr><td>守护进程与进程监管</td><td>后台服务、需要自愈</td><td>systemd、supervisor、单例进程锁</td></tr>
+<tr><td>REPL / 脚本嵌入</td><td>需要扩展能力或调试入口</td><td>Lua、Python C API</td></tr>
+<tr><td>崩溃上报</td><td>线上部署，收集崩溃</td><td>crashpad + 符号服务器</td></tr>
+<tr><td>许可证合规 / SBOM</td><td>分发含第三方库的产品</td><td>SPDX、license 检查工具</td></tr>
+<tr><td>文档体系</td><td>开源项目或团队协作</td><td>Doxygen、ADR/RFC、用户手册</td></tr>
+<tr><td>安全加固</td><td>处理不可信输入或敏感数据</td><td>输入验证、TLS、密钥管理、最小权限</td></tr>
+<tr><td>多租户 / 权限模型</td><td>SaaS 或企业级产品</td><td>RBAC/ABAC、隔离策略</td></tr>
+</table>
+
+<h2 id="s4">D. 优先级建议：0-1 阶段的最小完备集</h2>
+<pre><code>第 0 天就定：错误处理体系 → 日志 → 配置 → 时间/路径约定
+第 1 周补上：序列化协议 → 测试框架 → 构建系统（你已有）
+第 1 个月补上：打包分发 → 可观测性 → 断言/crash handler
+规模上来后：依赖注入 → 插件深水区 → SDK ABI → 缓存 → i18n
+按需引入：数据库 / 热更新 / 脚本 / 多租户</code></pre>
+<div class="warn"><b>为什么这个顺序</b>：错误处理和日志决定你"能不能看清问题"，配置和序列化决定"能不能不改代码就调整行为"，测试决定"敢不敢改"。这三项做不好，后面任何新功能都会变成负担。</div>
+
+<h2 id="s5">E. 与你已列 14 项的对应关系（避免混淆）</h2>
+<table>
+<tr><th>你列的</th><th>容易忽略的延伸</th></tr>
+<tr><td>构建系统</td><td>包管理 / 依赖锁定 / 可重现构建</td></tr>
+<tr><td>CLI</td><td>参数与配置合并 / REPL / shell 补全</td></tr>
+<tr><td>UI</td><td>资源管理 / i18n / 事件与业务解耦</td></tr>
+<tr><td>池化</td><td>整体 allocator 策略 / 内存追踪</td></tr>
+<tr><td>通信</td><td>序列化协议 / 超时与取消 / 背压</td></tr>
+<tr><td>定时器</td><td>单调时钟 / 时区 / 定时任务取消</td></tr>
+<tr><td>架构分层</td><td>依赖注入 / 服务生命周期 / 初始化顺序</td></tr>
+<tr><td>跨平台</td><td>路径编码 / 行尾符 / 时间 locale / 动态库导出</td></tr>
+<tr><td>事件驱动</td><td>事件溯源 / 优先级 / 事件循环嵌套</td></tr>
+<tr><td>插件</td><td>ABI 版本协商 / 热卸载 / 隔离</td></tr>
+<tr><td>SDK</td><td>符号导出 / semver / 多语言绑定</td></tr>
+<tr><td>IO 模型</td><td>缓冲策略 / 背压 / 零拷贝</td></tr>
+<tr><td>模板</td><td>concepts 约束 / 编译时间控制 / 元编程边界</td></tr>
+</table>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文是 0-1 C++ 项目能力清单的补全篇，与前面的《C++ 工程规范》《先进实现技术》《软件开发技能全景图》配套使用。</p>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件架构简化版：C++ 原生接口</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .bad { background: var(--red-bg); border-left: 3px solid var(--red); padding: 10px 14px;
+         margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 约束变化与简化</a>
+  <a href="#s1">1. 仍守的架构纪律</a>
+  <a href="#s2">2. 简化接口设计</a>
+  <a href="#s3">3. 两种链接模式</a>
+  <a href="#s4">4. 服务注册表</a>
+  <a href="#s5">5. 异常策略</a>
+  <a href="#s6">6. 头文件分层</a>
+  <a href="#s7">7. 简化后反模式</a>
+  <a href="#s8">8. 落地建议</a>
+</nav>
+<main>
+
+<h1>插件架构简化版：同构建、同编译器下的 C++ 原生接口</h1>
+<p class="subtitle">适用前提：插件都是自己写的、同一次构建、同一套编译选项、同一 CRT。在这个前提下，ABI 红线大部分可以取消——直接用 STL、自定义结构体、C++ 异常、RTTI。</p>
+
+<h2 id="s0">0. 约束变化带来的简化</h2>
+<table>
+<tr><th>前一版的约束</th><th>现在是否可以解除</th><th>原因</th></tr>
+<tr><td>必须 <code>extern "C"</code> 导出</td><td>✅ 解除</td><td>同编译器，名字修饰一致；直接用 C++ 工厂函数</td></tr>
+<tr><td>禁止 <code>std::string</code>/<code>vector</code></td><td>✅ 解除</td><td>同一 CRT，堆一致，跨边界析构安全</td></tr>
+<tr><td>禁止自定义结构体按值传</td><td>✅ 解除</td><td>同一编译器，内存布局一致</td></tr>
+<tr><td>禁止 C++ 异常跨边界</td><td>✅ 解除</td><td>同一异常模型，可正常 catch</td></tr>
+<tr><td>禁止 STL 迭代器 / lambda</td><td>✅ 解除</td><td>ABI 一致，可直接使用</td></tr>
+<tr><td>需要 Span/StringView 替代 STL</td><td>✅ 解除</td><td>直接用 <code>std::string_view</code>/<code>std::span</code></td></tr>
+<tr><td>导出宏 + 版本协商</td><td>⚠️ 保留但简化</td><td>同构建可固定 API 版本，但保留检查便于演进</td></tr>
+<tr><td><b>依赖单向（插件 → core）</b></td><td>❌ 必须保留</td><td>架构约束，不是 ABI 约束</td></tr>
+<tr><td><b>头文件分层</b></td><td>❌ 必须保留</td><td>编译防火墙，防止内部细节泄漏</td></tr>
+<tr><td><b>服务注册表 / 事件总线</b></td><td>❌ 必须保留</td><td>插件解耦的核心机制</td></tr>
+<tr><td><b>生命周期管理</b></td><td>❌ 必须保留</td><td>初始化/关闭顺序依然要管</td></tr>
+</table>
+<div class="tip"><b>一句话</b>：解除的是"跨厂商 ABI 兼容"的枷锁，保留的是"模块解耦"的架构纪律。</div>
+
+<h2 id="s1">1. 仍然必须守住的架构纪律</h2>
+<div class="rule"><b>1.</b> core 不 <code>#include</code> 任何插件头文件 —— 依赖方向必须单向</div>
+<div class="rule"><b>2.</b> 插件之间不直接 <code>#include</code> 彼此头文件 —— 通过服务注册表或事件总线通信</div>
+<div class="rule"><b>3.</b> 接口定义在 <code>include/core/</code>，内部实现在 <code>core/internal/</code> —— 编译防火墙</div>
+<div class="rule"><b>4.</b> 每个插件只暴露一个工厂入口 —— 便于统一管理生命周期</div>
+
+<h2 id="s2">2. 简化的接口设计</h2>
+<h3>2.1 导出宏（core_api.h）</h3>
+<pre><code>#ifdef _WIN32
+  #ifdef CORE_BUILDING
+    #define CORE_API __declspec(dllexport)
+  #else
+    #define CORE_API __declspec(dllimport)
+  #endif
+#else
+  #define CORE_API __attribute__((visibility("default")))
+#endif
+
+namespace core {
+constexpr int kApiVersion = 1;   // 同构建下固定即可
+}</code></pre>
+
+<h3>2.2 插件接口（plugin.h）—— 直接用 STL</h3>
+<pre><code>#include &lt;core/core_api.h&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+#include &lt;memory&gt;
+
+namespace core {
+class ServiceRegistry;
+struct PluginInfo {
+  std::string name;
+  std::string version;
+  std::vector&lt;std::string&gt; dependencies;   // 直接用 STL
+  int api_version = kApiVersion;
+};
+class CORE_API IPlugin {
+public:
+  virtual ~IPlugin() = default;
+  virtual const PluginInfo&amp; info() const = 0;
+  virtual bool initialize(ServiceRegistry&amp; registry) = 0;
+  virtual void shutdown() = 0;
+};
+using PluginFactory = std::unique_ptr&lt;IPlugin&gt; (*)();
+}</code></pre>
+
+<h3>2.3 自定义结构体可以直接用</h3>
+<pre><code>namespace core {
+struct Endpoint {
+  std::string host;
+  uint16_t port = 0;
+  std::string scheme;
+  std::string url() const {
+    return scheme + "://" + host + ":" + std::to_string(port);
+  }
+};
+struct Result {
+  bool ok = false;
+  std::string message;
+  std::vector&lt;std::byte&gt; payload;
+};
+}</code></pre>
+<p>这些结构体可以直接作为接口参数/返回值跨 DLL 传递，不需要拆成 <code>const char* + size</code>。</p>
+
+<h2 id="s3">3. 两种链接模式（按实际情况选）</h2>
+<h3>模式 A：静态链接 + 自注册（最简单，推荐）</h3>
+<pre><code>#define CORE_REGISTER_PLUGIN(ClassName, Name, Version)                    \
+  namespace {                                                             \
+  const bool ClassName##_registered = [] {                                \
+    core::PluginRegistry::instance().registerFactory(                     \
+      Name, Version, []() -&gt; std::unique_ptr&lt;core::IPlugin&gt; {              \
+        return std::make_unique&lt;ClassName&gt;();                              \
+      });                                                                 \
+    return true;                                                           \
+  }();                                                                     \
+  }</code></pre>
+<pre><code>class NetworkPlugin final : public core::IPlugin {
+  core::PluginInfo info_{"network", "1.0.0", {"core.logger"}, kApiVersion};
+public:
+  const core::PluginInfo&amp; info() const override { return info_; }
+  bool initialize(core::ServiceRegistry&amp; reg) override {
+    auto* log = reg.acquire&lt;core::ILogger&gt;("core.logger");
+    if (!log) return false;
+    log-&gt;info("network plugin ready");
+    return true;
+  }
+  void shutdown() override { /* ... */ }
+};
+CORE_REGISTER_PLUGIN(NetworkPlugin, "network", "1.0.0")</code></pre>
+<p><b>优点</b>：零手动装配、无动态加载失败、启动时全部就绪。<b>缺点</b>：所有插件进同一二进制，体积大；不能运行时按需加载。</p>
+
+<h3>模式 B：动态库 + C++ 工厂（保留按需加载）</h3>
+<pre><code>// 插件侧
+extern "CORE_API" std::unique_ptr&lt;core::IPlugin&gt; core_create_plugin() {
+  return std::make_unique&lt;NetworkPlugin&gt;();
+}
+// 加载侧
+using Factory = std::unique_ptr&lt;core::IPlugin&gt; (*)();
+auto factory = reinterpret_cast&lt;Factory&gt;(getSymbol(handle, "core_create_plugin"));
+auto plugin = factory();   // unique_ptr 直接跨边界接管，同 CRT 安全</code></pre>
+<div class="warn"><b>注意</b>：Windows 上导出的 C++ 函数返回 <code>std::unique_ptr</code> 时，DLL 和 EXE 必须链接同一个 CRT DLL（都是 <code>/MD</code> 或都是 <code>/MDd</code>），不能 Debug/Release 混用。</div>
+
+<h2 id="s4">4. 服务注册表（C++ 原生版）</h2>
+<pre><code>class CORE_API ServiceRegistry {
+public:
+  template &lt;class Interface&gt;
+  Interface* acquire(const std::string&amp; name) {
+    auto it = services_.find(name);
+    return it == services_.end() ? nullptr : static_cast&lt;Interface*&gt;(it-&gt;second.get());
+  }
+  template &lt;class Interface, class Impl&gt;
+  void registerService(const std::string&amp; name, std::unique_ptr&lt;Impl&gt; impl) {
+    services_[name] = std::move(impl);   // core 接管所有权
+  }
+  void releaseService(const std::string&amp; name) { services_.erase(name); }
+private:
+  std::unordered_map&lt;std::string, std::unique_ptr&lt;void, void(*)(void*)&gt;&gt; services_;
+};</code></pre>
+<p><b>改进点</b>：用 <code>unique_ptr</code> 管理生命周期，core 统一持有，插件退出时不需要手动 delete——比前一版的引用计数简单得多。需要共享时换成 <code>std::shared_ptr&lt;void&gt;</code> 即可，同 CRT 下完全安全。</p>
+
+<h2 id="s5">5. 异常策略（现在可以直接用）</h2>
+<pre><code>try {
+  plugin-&gt;initialize(registry);
+} catch (const core::PluginError&amp; e) {
+  log-&gt;error("plugin {} init failed: {}", plugin-&gt;info().name, e.what());
+} catch (const std::exception&amp; e) {
+  log-&gt;error("unexpected error: {}", e.what());
+}</code></pre>
+<div class="warn"><b>仍建议</b>：在线程入口处 catch 所有异常，不要让异常逃出线程函数（会导致 <code>std::terminate</code>）——这与 ABI 无关，是 C++ 线程的基本规则。</div>
+
+<h2 id="s6">6. 头文件分层（仍然保留）</h2>
+<pre><code>include/core/        ← 插件可引用：接口、稳定类型、导出宏
+core/internal/       ← 仅 core 内部：具体实现细节
+plugins/xxx/include/ ← 插件公开头（若被其他插件依赖）</code></pre>
+<pre><code>target_include_directories(core
+  PUBLIC  include/
+  PRIVATE core/internal/
+)</code></pre>
+<p><b>为什么同构建还要分层</b>：不是为了 ABI，而是为了<b>编译时间</b>和<b>防止内部细节扩散</b>。插件 include 一个 core 内部头，core 一改就要重编译所有插件。</p>
+
+<h2 id="s7">7. 简化后的反模式</h2>
+<table>
+<tr><th>反模式</th><th>为什么还是不行</th></tr>
+<tr><td>core <code>#include</code> 插件头</td><td>依赖反转，与 ABI 无关，架构直接崩</td></tr>
+<tr><td>插件间直接 <code>#include</code> 彼此头</td><td>依赖网失控，加载顺序无解</td></tr>
+<tr><td>在公开头里放实现细节</td><td>编译防火墙失效，改一处全量重编</td></tr>
+<tr><td>动态库 Debug/Release 混链</td><td>唯一仍然危险的 ABI 问题：CRT 不一致</td></tr>
+<tr><td>异常逃出线程入口</td><td><code>std::terminate</code>，与 ABI 无关</td></tr>
+<tr><td><code>initialize</code> 里调用未初始化插件</td><td>生命周期问题，与 ABI 无关</td></tr>
+</table>
+
+<h2 id="s8">8. 落地建议</h2>
+<pre><code>同一次构建、全是自己的代码 → 优先选模式 A（静态 + 自注册）
+   ↓ 简单、零装配、编译期发现错误
+确实需要按需加载/独立升级 → 选模式 B（动态库 + C++ 工厂）
+   ↓ 统一 /MD 或 /MDd，不要混用
+无论哪种 → 保留头文件分层 + 服务注册表 + 生命周期管理</code></pre>
+<div class="tip"><b>最简起点</b>：① <code>core_api.h</code>（导出宏 + 版本）② <code>plugin.h</code>（IPlugin + PluginInfo + 注册宏）③ <code>service_registry.h</code>（unique_ptr 持有服务）④ 一个示例插件 + 示例服务 ⑤ 跑通后逐步搬功能。</div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文是《插件化大一统架构设计》的简化版，适用于同构建、同编译器、全自有代码的场景。前一版文档中的 ABI 红线在此场景下不再适用，但架构纪律仍然保留。</p>
+
+</main>
+</div>
+</body>
+</html>

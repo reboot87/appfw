@@ -1,0 +1,45 @@
+name: build-and-verify
+
+on: [push, pull_request]
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Archive symbols (PDB)
+        run: python tools/archive_symbols.py build/bin build/symbols
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: build/bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols
+          path: build/symbols
+
+  sanitize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Configure ASan+UBSan
+        run: cmake -S . -B build-asan -DENABLE_ASAN=ON -DENABLE_UBSAN=ON -DCMAKE_BUILD_TYPE=Debug
+      - name: Build
+        run: cmake --build build-asan --parallel
+      - name: Test with sanitizers
+        run: ctest --test-dir build-asan --output-on-failure

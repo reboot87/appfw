@@ -1,0 +1,219 @@
+# Day 0 环境就绪手册
+
+> 目标：在写第一行业务代码之前，把编译、构建、测试、崩溃定位四套环境全部就绪并验证通过。
+> 配套脚手架就在本目录，配置文件均已生成，可直接构建。
+
+---
+
+## 0. 本机现状检测（已实测）
+
+| 工具 | 状态 | 版本 |
+|---|---|---|
+| CMake | ✅ 已装 | 3.31.5 |
+| Git | ✅ 已装 | 2.55.0 |
+| Conan | ✅ 已装 | 2.33.0 |
+| Windows 10 SDK | ✅ 已装 | 在 `C:\Program Files (x86)\Windows Kits\10` |
+| **编译器（MSVC/GCC/Clang）** | ❌ 缺失 | 无 |
+| **Ninja** | ❌ 缺失 | 无 |
+| **vcpkg** | ❌ 缺失 | 无（已有 Conan，可不装） |
+
+**结论**：还差**编译器**和**Ninja**就能构建。这是唯一必须补的两项。
+
+---
+
+## 1. 编译环境（最优先）
+
+### 1.1 安装编译器（二选一）
+
+**方案 A：Visual Studio 2022 Build Tools（推荐，Windows 原生）**
+
+```powershell
+# 用 winget 安装（最简单）
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+或下载 "Build Tools for Visual Studio 2022"，勾选 **"使用 C++ 的桌面开发"（Desktop development with C++）**，包含：
+- MSVC 编译器（cl.exe）
+- Windows 10/11 SDK（本机已有）
+- CMake（本机已有，可跳过）
+
+**方案 B：LLVM/Clang（跨平台，轻量）**
+
+```powershell
+winget install LLVM.LLVM
+```
+
+装好后 `clang-cl` 可用于 MSVC 兼容编译。
+
+### 1.2 安装 Ninja（构建加速）
+
+```powershell
+winget install Ninja-build.Ninja
+```
+
+也可从 GitHub Releases 下载 `ninja-win.zip`，解压后把 `ninja.exe` 放到 PATH。
+
+### 1.3 验证编译环境
+
+```powershell
+# 重新打开终端后执行
+cl            # 应显示 Microsoft (R) C/C++ Optimizing Compiler 版本
+ninja --version
+cmake --version
+```
+
+> 关键：安装后**必须重开终端**，让 PATH 生效。若 `cl` 仍找不到，用 "x64 Native Tools Command Prompt for VS 2022" 终端。
+
+---
+
+## 2. 构建环境
+
+脚手架已配置好，直接用：
+
+```bash
+cd E:/github/apps/cpp-env-bootstrap
+
+# 用 Ninja 生成器配置（推荐）
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+# 构建
+cmake --build build
+
+# 运行
+./build/bin/app.exe
+```
+
+### 2.1 脚手架关键设计
+
+| 文件 | 作用 |
+|---|---|
+| `CMakeLists.txt` | 顶层，注入版本号 + commit hash，组织 core/插件/测试 |
+| `cmake/CompilerOptions.cmake` | 统一编译选项 + **CRT 一致性**（Debug 全 /MDd，Release 全 /MD） |
+| `cmake/Sanitizers.cmake` | ASan/UBSan/TSan 开关，独立构建 |
+| `cmake/Plugin.cmake` | `add_core_plugin()` / `add_plugin_test()` 辅助函数 |
+| `include/core/` | 公开稳定头文件（plugin.h / service_registry.h / event_bus.h） |
+| `core/src/` | core 实现 + main |
+| `plugins/network/` | 示例插件（自注册演示） |
+| `tests/` | GTest 单元测试 + 插件生命周期测试 |
+
+### 2.2 构建产物
+
+```
+build/bin/
+├── app.exe              # 主程序
+├── core.dll             # 核心库
+└── plugins/
+    └── network_plugin.dll
+```
+
+---
+
+## 3. 测试环境
+
+### 3.1 单元测试
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+测试框架 GTest 由 `FetchContent` 自动拉取（见 `tests/CMakeLists.txt`），无需手动安装。
+
+已包含的测试：
+- `test_service_registry.cpp`：服务注册/获取/释放
+- `test_network_lifecycle.cpp`：插件初始化/关闭、**依赖缺失时返回 false 而非崩溃**
+
+### 3.2 Sanitizer 构建（崩溃预防）
+
+```bash
+# Linux / macOS（ASan + UBSan）
+cmake -S . -B build-asan -DENABLE_ASAN=ON -DENABLE_UBSAN=ON -DCMAKE_BUILD_TYPE=Debug -G Ninja
+cmake --build build-asan
+ctest --test-dir build-asan --output-on-failure
+```
+
+> Windows + MSVC 支持 `/fsanitize=address`（ASan），但 UBSan/TSan 主要靠 GCC/Clang。CI 里用 ubuntu-latest 跑 sanitizer  job。
+
+### 3.3 测试体系分层（目标）
+
+| 层级 | 当前脚手架 | 后续补齐 |
+|---|---|---|
+| 单元测试 | ✅ | — |
+| 插件生命周期测试 | ✅ | — |
+| 集成测试 | — | 待补 |
+| 端到端测试 | — | 待补 |
+| 基准测试 | — | 待补（Google Benchmark） |
+
+---
+
+## 4. 崩溃定位
+
+### 4.1 两个层面
+
+- **开发期**：Sanitizer（见 3.2）+ 断言，主动发现
+- **线上**：crashpad/breakpad 生成 minidump + 符号服务器解析
+
+### 4.2 脚手架已埋好的钩子
+
+- `main.cpp` 在最前面初始化 `CrashHandler`（当前为占位实现，含版本 + commit hash）
+- `PluginRegistry::setCurrentPlugin()` 记录当前执行插件名 → 崩溃时定位到具体插件
+- `CompilerOptions.cmake` 让 Release 也保留 PDB → 符号化必需
+- `tools/archive_symbols.py` → CI 自动归档 PDB
+
+### 4.3 线上崩溃链路（后续接入）
+
+```
+崩溃 → CrashHandler 捕获 → minidump（含插件列表/当前插件名/版本）
+  → 上传 → 符号服务器用 PDB 解析 → 定位到具体文件行号 + 插件
+```
+
+**推荐**：Google Crashpad（跨平台、功能完整）。接入时把 `main.cpp` 里的占位 `CrashHandler` 换成 crashpad 实现即可，接口已预留。
+
+### 4.4 符号归档（现在就能验证）
+
+```bash
+python tools/archive_symbols.py build/bin build/symbols
+```
+
+应输出归档的 `.pdb` 文件数量。CI 里已配置自动归档步骤。
+
+---
+
+## 5. 环境自检
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\verify_env.ps1
+```
+
+输出每项工具的状态，缺失项标红。
+
+---
+
+## 6. 完整验收清单（全部通过才算 Day 0 完成）
+
+- [ ] `cl` 或 `clang-cl` 可用（编译器就位）
+- [ ] `ninja --version` 有输出
+- [ ] `cmake -S . -B build -G Ninja` 配置成功
+- [ ] `cmake --build build` 构建成功
+- [ ] `./build/bin/app.exe` 运行，输出插件加载信息
+- [ ] `ctest --test-dir build --output-on-failure` 全部通过
+- [ ] Sanitizer 构建 + 测试通过
+- [ ] `python tools/archive_symbols.py` 能归档 PDB
+- [ ] CI workflow 配置完成（push 后自动构建+测试）
+
+---
+
+## 7. 环境就绪后再开始开发
+
+四套环境的关系：
+
+```
+编译环境（编译器）→ 构建环境（CMake/Ninja）→ 测试环境（GTest/Sanitizer）→ 崩溃定位（crashpad/符号）
+      ↓                    ↓                      ↓                        ↓
+   能编译              能一致地产出            敢改代码                 线上可查
+```
+
+按 1→2→3→4 顺序补齐，每步用 `verify_env.ps1` 和实际构建验证。全部通过后，再按前面的插件架构/划分文档开始写业务代码。
+
+---
+
+*本脚手架与前面的架构、划分、外层设施文档配套：那些文档定设计，这里给可执行的落地环境。*

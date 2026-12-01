@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>从顶级 C++ 开源项目抽离的先进实现技术</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 252px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px;
+       border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+        padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .tech { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .tech b { color: var(--green); }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 抽离方法</a>
+  <a href="#s1">1. 池化技术家族</a>
+  <a href="#s11">1.1 Bump Pointer</a>
+  <a href="#s12">1.2 Arena / 分区池</a>
+  <a href="#s13">1.3 对象池</a>
+  <a href="#s14">1.4 线程池</a>
+  <a href="#s15">1.5 字符串驻留</a>
+  <a href="#s2">2. 封装与抽象</a>
+  <a href="#s21">2.1 视图类型</a>
+  <a href="#s22">2.2 侵入式引用计数</a>
+  <a href="#s23">2.3 function_ref</a>
+  <a href="#s24">2.4 Pimpl</a>
+  <a href="#s25">2.5 SSO / SmallVector</a>
+  <a href="#s26">2.6 CRTP 静态多态</a>
+  <a href="#s3">3. 设计模式真实形态</a>
+  <a href="#s4">4. 并发与无锁</a>
+  <a href="#s5">5. 性能数据结构</a>
+  <a href="#s6">6. 架构级模式</a>
+  <a href="#s7">7. 技术→项目速查表</a>
+  <a href="#s8">8. 落地建议</a>
+</nav>
+<main>
+
+<h1>从顶级 C++ 开源项目抽离的先进实现技术</h1>
+<p class="subtitle">面向"可直接搬进自己项目"的工程手法：池化、封装抽象、设计模式、并发技巧、性能数据结构、架构模式。每项给出核心思想 → 出处 → 代码骨架 → 适用场景 → 注意事项。</p>
+
+<h2 id="s0">0. 抽离方法：怎么从源码里"抄"技术</h2>
+<ol>
+<li><b>定位</b>：用 GitHub 搜索 <code>BumpPtrAllocator</code>、<code>PODArray</code>、<code>function_ref</code> 这类类名，直接跳到定义头文件。</li>
+<li><b>切最小依赖</b>：一个类往往只依赖 2~3 个头文件，把 <code>include</code> 逐个替换成标准库或自己的实现。</li>
+<li><b>看测试</b>：<code>unittest/</code> 里的用例就是该技术的契约（边界、异常、并发假设）。</li>
+<li><b>看基准</b>：ClickHouse/LLVM 的 <code>benchmark/</code>，理解它为什么这么写。</li>
+<li><b>移植而非复制</b>：保留设计意图，替换掉项目专有的断言宏、日志宏、平台抽象层。</li>
+</ol>
+
+<h2 id="s1">1. 池化技术家族</h2>
+
+<h3 id="s11">1.1 Bump Pointer 分配器</h3>
+<div class="tech"><b>核心思想</b>：向系统申请大块 slab（如 4MB），维护 <code>cur_</code> 和 <code>end_</code>，分配就是 <code>cur_ += size</code>，几条指令完成；不单独释放，整块析构时一次性归还。<br>
+<b>出处</b>：LLVM <code>llvm/include/llvm/Support/Allocator.h</code> 的 <code>BumpPtrAllocator</code>；ClickHouse <code>src/Common/Arena.h</code>。</div>
+<pre><code>class BumpAllocator {
+  struct Slab { std::unique_ptr&lt;char[]&gt; mem; size_t used = 0; };
+  std::vector&lt;Slab&gt; slabs_;
+  static constexpr size_t kSlabSize = 4 * 1024 * 1024;
+public:
+  void* allocate(size_t n, size_t align = alignof(std::max_align_t)) {
+    auto&amp; s = slabs_.empty() ? newSlab() : slabs_.back();
+    uintptr_t p = reinterpret_cast&lt;uintptr_t&gt;(s.mem.get()) + s.used;
+    p = (p + align - 1) &amp; ~(align - 1);
+    size_t used = p - reinterpret_cast&lt;uintptr_t&gt;(s.mem.get());
+    if (used + n &gt; kSlabSize) { newSlab(); return allocate(n, align); }
+    s.used = used + n;
+    return reinterpret_cast&lt;void*&gt;(p);
+  }
+private:
+  Slab&amp; newSlab() { slabs_.push_back({std::make_unique&lt;char[]&gt;(kSlabSize), 0}); return slabs_.back(); }
+};</code></pre>
+<p><b>适用</b>：编译器 AST 节点、配置解析树、请求生命周期内的临时对象——批量创建、整体销毁。</p>
+<div class="warn"><b>注意</b>：不能单独释放；对象析构需手动调用；分配器必须比对象活得久。</div>
+
+<h3 id="s12">1.2 Arena / 分区内存池</h3>
+<p><b>核心思想</b>：Bump pointer 的增强版——按页增长、跟踪总内存、支持对齐分配、可接入 STL allocator。<b>出处</b>：ClickHouse <code>Arena</code>、LLVM <code>SpecificAlloc&lt;T&gt;</code>、Nginx <code>ngx_pool_t</code>。</p>
+<pre><code>// LLVM 的 per-type 分配器：每种类型一个 arena，取用时无需传参
+template &lt;typename T&gt;
+struct SpecificAlloc {
+  static BumpPtrAllocator&amp; instance() {
+    static BumpPtrAllocator alloc;  // 线程安全静态初始化
+    return alloc;
+  }
+  static T* alloc() { return instance().Allocate&lt;T&gt;(); }
+};
+// 用法：auto* node = SpecificAlloc&lt;AstNode&gt;::alloc();</code></pre>
+<p><b>Nginx pool 的额外设计</b>：小对象从 pool 切块，大对象（&gt;page）单独 malloc 并挂到 large 链表；pool 销毁时先跑 cleanup handlers 再释放所有内存——<b>把"析构时要做的事"也纳入池管理</b>。</p>
+
+<h3 id="s13">1.3 对象池（Object Pool）</h3>
+<p><b>核心思想</b>：预分配一批对象，用 free list 复用，避免频繁构造/析构与堆碎片。<b>出处</b>：LLVM <code>StringMapImpl</code>、<code>boost::pool</code>、Chromium <code>base::ObjectPool</code>。</p>
+<pre><code>template &lt;typename T, size_t N = 64&gt;
+class ObjectPool {
+  union Slot { T obj; Slot* next; };
+  std::unique_ptr&lt;Slot[]&gt; storage_;
+  Slot* free_ = nullptr;
+public:
+  ObjectPool() : storage_(std::make_unique&lt;Slot[]&gt;(N)) {
+    for (size_t i = 0; i + 1 &lt; N; ++i)
+      reinterpret_cast&lt;Slot*&gt;(storage_.get() + i)-&gt;next =
+        reinterpret_cast&lt;Slot*&gt;(storage_.get() + i + 1);
+    reinterpret_cast&lt;Slot*&gt;(storage_.get() + N - 1)-&gt;next = nullptr;
+    free_ = storage_.get();
+  }
+  template &lt;class... Args&gt; T* acquire(Args&amp;&amp;... args) {
+    if (!free_) return nullptr;
+    Slot* s = free_; free_ = s-&gt;next;
+    return new (&amp;s-&gt;obj) T(std::forward&lt;Args&gt;(args)...);  // placement new
+  }
+  void release(T* p) {
+    p-&gt;~T();
+    Slot* s = reinterpret_cast&lt;Slot*&gt;(p);
+    s-&gt;next = free_; free_ = s;
+  }
+};</code></pre>
+<p><b>适用</b>：高频创建销毁的小对象（网络连接、任务节点、AST 节点）。</p>
+<div class="warn"><b>注意</b>：<code>release</code> 必须配对；对象内不能持有跨池裸指针；多线程需加锁或改用 thread-local 池。</div>
+
+<h3 id="s14">1.4 线程池与任务队列</h3>
+<p><b>出处</b>：ClickHouse <code>Common/ThreadPool.h</code>、<code>IOThreadPool::get()</code>；LLVM <code>llvm/Support/ThreadPool.h</code>。</p>
+<ul>
+<li><b>池分组</b>：CPU 池 / IO 池分离，避免 IO 阻塞拖垮计算任务。</li>
+<li><b>动态线程数</b>：max size + free size，空闲线程超时回收。</li>
+<li><b>有界队列</b>：限流，防止内存爆炸。</li>
+<li><b>任务即闭包</b>：<code>std::function&lt;void()&gt;</code> 入队，配合 <code>function_ref</code> 可零分配。</li>
+</ul>
+
+<h3 id="s15">1.5 字符串驻留（String Interning）</h3>
+<p><b>出处</b>：Clang <code>IdentifierTable</code> —— 相同标识符全局唯一 <code>IdentifierInfo*</code>，比较从字符串比较降为指针比较。</p>
+<pre><code>class StringInterner {
+  std::unordered_map&lt;std::string, const char*&gt; table_;
+  BumpAllocator arena_;
+public:
+  const char* intern(std::string_view s) {
+    auto it = table_.find(std::string(s));
+    if (it != table_.end()) return it-&gt;second;
+    char* p = static_cast&lt;char*&gt;(arena_.allocate(s.size() + 1));
+    std::memcpy(p, s.data(), s.size()); p[s.size()] = '\0';
+    table_.emplace(std::string(s), p);
+    return p;
+  }
+};</code></pre>
+<p><b>适用</b>：编译器符号、配置键名、协议字段名、JSON key —— 大量重复字符串场景。</p>
+
+<h2 id="s2">2. 封装与抽象技术</h2>
+
+<h3 id="s21">2.1 视图类型（零拷贝字符串/数组）</h3>
+<p><b>出处</b>：LLVM <code>StringRef</code>/<code>ArrayRef</code>、C++17 <code>string_view</code>、C++20 <code>span</code>。</p>
+<pre><code>class StringRef {
+  const char* data_; size_t size_;
+public:
+  StringRef(const std::string&amp; s) : data_(s.data()), size_(s.size()) {}
+  StringRef substr(size_t pos, size_t n) const { return {data_ + pos, n}; }
+  bool starts_with(StringRef prefix) const { /* ... */ }
+};</code></pre>
+<p><b>要点</b>：视图不拥有内存，生命周期短于被引用对象；函数参数一律 <code>StringRef</code>/<code>span&lt;const T&gt;</code> 而非 <code>const string&amp;</code>/<code>const vector&amp;</code>。</p>
+
+<h3 id="s22">2.2 侵入式引用计数</h3>
+<p><b>出处</b>：LLVM <code>IntrusiveRefCntPtr&lt;T&gt;</code>、Chromium <code>scoped_refptr&lt;T&gt;</code>。与 <code>shared_ptr</code> 的区别：引用计数存在对象内部，无控制块、无二次分配、可从裸指针恢复智能指针、能跨 ABI。</p>
+<pre><code>class RefCountedBase { mutable std::atomic&lt;int&gt; ref_{0};
+public:
+  void addRef() const { ++ref_; }
+  void release() const { if (--ref_ == 0) delete this; }
+};
+template &lt;class T&gt; class IntrusivePtr {
+  T* p_ = nullptr;
+public:
+  explicit IntrusivePtr(T* p) : p_(p) { if (p_) p_-&gt;addRef(); }
+  ~IntrusivePtr() { if (p_) p_-&gt;release(); }
+  IntrusivePtr(const IntrusivePtr&amp; o) : IntrusivePtr(o.p_) {}
+};</code></pre>
+
+<h3 id="s23">2.3 零分配类型擦除：function_ref</h3>
+<p><b>出处</b>：LLVM <code>llvm/ADT/STLExtras.h</code>。存一个 <code>void*</code> + 函数指针 trampoline，<b>零堆分配、零拷贝</b>，适合回调、访问器、短生命周期 lambda。</p>
+<pre><code>template &lt;typename R, typename... Args&gt;
+class function_ref&lt;R(Args...)&gt; {
+  void* obj_ = nullptr;
+  R (*fn_)(void*, Args...) = nullptr;
+public:
+  template &lt;class F&gt;
+  function_ref(F&amp;&amp; f) {
+    obj_ = const_cast&lt;void*&gt;(static_cast&lt;const void*&gt;(std::addressof(f)));
+    fn_ = [](void* o, Args... a) -&gt; R {
+      return (*static_cast&lt;std::remove_reference_t&lt;F&gt;*&gt;(o))(std::forward&lt;Args&gt;(a)...);
+    };
+  }
+  R operator()(Args... a) const { return fn_(obj_, std::forward&lt;Args&gt;(a)...); }
+};</code></pre>
+<div class="warn"><b>注意</b>：不延长可调用对象生命周期，绝不能存储起来异步使用——这是它和 <code>std::function</code> 的核心取舍。</div>
+
+<h3 id="s24">2.4 Pimpl（指针到实现）</h3>
+<p><b>出处</b>：Qt 的 <code>Q_D</code>/<code>Q_Q</code>/<code>QSharedDataPointer</code>。</p>
+<pre><code>// Widget.h
+class Widget { struct Impl; std::unique_ptr&lt;Impl&gt; d_;
+public: Widget(); ~Widget(); void render(); };
+// Widget.cpp
+struct Widget::Impl { int width, height; /* 大量私有细节 */ };
+Widget::Widget() : d_(std::make_unique&lt;Impl&gt;()) {}
+Widget::~Widget() = default;</code></pre>
+<p><b>收益</b>：编译防火墙（改实现不重编译依赖方）、稳定 ABI。<b>变体</b>：<code>QSharedDataPointer</code> 提供隐式共享 + COW。</p>
+
+<h3 id="s25">2.5 小对象优化（SSO / SmallVector）</h3>
+<p><b>出处</b>：LLVM <code>SmallVector&lt;T,N&gt;</code>、<code>SmallString&lt;N&gt;</code>。对象内嵌固定栈空间，未超出时零堆分配，超出才切换堆。</p>
+<pre><code>template &lt;class T, size_t N&gt;
+class SmallVector {
+  alignas(T) char inline_[sizeof(T) * N];
+  T* begin_; size_t size_, cap_;
+public:
+  SmallVector() : begin_(reinterpret_cast&lt;T*&gt;(inline_)), size_(0), cap_(N) {}
+  void push_back(const T&amp; v) {
+    if (size_ == cap_) grow();           // 超过 N 才 malloc
+    new (begin_ + size_) T(v); ++size_;
+  }
+};</code></pre>
+<p><b>收益</b>：绝大多数容器只有 1~8 个元素，SSO 直接消灭一次 malloc——热路径上收益极大。</p>
+
+<h3 id="s26">2.6 CRTP 与静态多态</h3>
+<p><b>出处</b>：LLVM 的 RTTI 替代体系 <code>isa&lt;T&gt;</code>/<code>cast&lt;T&gt;</code>/<code>dyn_cast&lt;T&gt;</code>、表达式模板。</p>
+<pre><code>template &lt;class Derived&gt;
+class Base { public:
+  void interface() { static_cast&lt;Derived*&gt;(this)-&gt;implementation(); }
+};
+class Widget : public Base&lt;Widget&gt; { public:
+  void implementation() { /* ... */ }
+};</code></pre>
+<p><b>收益</b>：编译期多态、无虚表开销；LLVM 用类似手法实现比 <code>dynamic_cast</code> 快得多的类型判断。</p>
+
+<h2 id="s3">3. 设计模式在这些项目里的真实形态</h2>
+<table>
+<tr><th style="width:120px">模式</th><th>项目出处</th><th>真实形态（不是教科书样例）</th></tr>
+<tr><td>工厂 / 注册工厂</td><td>LLVM <code>TargetRegistry</code>、<code>PassBuilder</code>；Qt 插件</td><td>字符串 key → 构造函数注册表，<code>createX()</code> 返回基类指针</td></tr>
+<tr><td>访问者</td><td>Clang <code>RecursiveASTVisitor</code>、LLVM <code>InstVisitor</code></td><td>遍历 AST/IR，CRTP 模板分派 visitor 方法，编译期展开</td></tr>
+<tr><td>观察者</td><td>Qt 信号槽、KDE</td><td>元对象系统 + 类型安全连接，跨线程 <code>QueuedConnection</code></td></tr>
+<tr><td>策略</td><td>ClickHouse <code>IProcessor</code>、LLVM Pass</td><td>算法族运行时替换；Pass 管线本质是策略链</td></tr>
+<tr><td>管道与过滤器</td><td>ClickHouse 查询管道、Clang Pass 管线</td><td>数据源 → Processor 组 → 输出，每级可插拔、可并行</td></tr>
+<tr><td>组合</td><td>Qt QWidget 树、LLVM AST</td><td>统一 Node 接口，叶子与复合对象同构处理</td></tr>
+<tr><td>装饰器</td><td>LLVM Pass 嵌套、流包装</td><td>组合叠加功能，避免继承爆炸</td></tr>
+<tr><td>代理 / 句柄</td><td><code>StringRef</code>、<code>span</code>、智能指针</td><td>轻量代理对象控制对真实资源的访问</td></tr>
+<tr><td>适配器</td><td>Qt <code>QAbstractItemModel</code></td><td>把异构数据源统一成标准接口</td></tr>
+<tr><td>状态机</td><td>协议解析器、游戏引擎</td><td>显式状态枚举 + 转移表，替代大量 if/else</td></tr>
+<tr><td>命令</td><td>LLVM Pass、编辑器 undo 栈</td><td>操作对象化，支持排队、撤销、宏</td></tr>
+<tr><td>单例（受限）</td><td>ClickHouse <code>IOThreadPool::get()</code></td><td>函数内局部静态，仅用于真正的全局服务</td></tr>
+</table>
+<div class="tip"><b>最值得抄的三个组合</b>：① 工厂 + 注册（插件化骨架）；② 访问者 + CRTP（高性能遍历异构树）；③ 管道 + 策略（数据处理系统可扩展骨架）。</div>
+
+<h2 id="s4">4. 并发与无锁技巧</h2>
+<h3>4.1 线程本地存储（TLS）</h3>
+<p><b>出处</b>：ClickHouse 大量 <code>thread_local</code> 上下文。把每线程独享的临时缓冲、错误状态、随机数生成器放 TLS，完全消除同步开销。</p>
+<pre><code>thread_local Arena tls_arena;      // 每线程一个 arena
+thread_local std::string tls_buf;  // 复用的临时缓冲，避免频繁分配</code></pre>
+<h3>4.2 无锁 / 低锁数据结构</h3>
+<ul>
+<li><code>std::atomic&lt;T*&gt;</code> + CAS 实现 free list（<code>compare_exchange_weak</code> 循环）。</li>
+<li>引用计数用 <code>std::atomic&lt;int&gt;</code> + <code>memory_order_relaxed</code>（仅需原子性，不需顺序一致）。</li>
+<li>环形缓冲 + 原子 head/tail：单生产者单消费者可完全无锁；多生产者用 CAS 抢位。</li>
+<li>避免 false sharing：高频写的原子变量用 <code>alignas(64)</code> 隔离到不同 cache line。</li>
+</ul>
+<h3>4.3 异步任务的捕获安全</h3>
+<pre><code>// 危险：任务执行时局部引用已销毁
+pool.enqueue([&amp;] { use(local); });
+// 正确：按值捕获，或用 shared_ptr 延长生命周期
+pool.enqueue([data = std::move(local)] { use(data); });</code></pre>
+<h3>4.4 Fiber / 协程</h3>
+<p><b>出处</b>：ClickHouse fiber 调度、Boost.Context、C++20 coroutines。适用于 IO 密集但线程切换成本高的场景，用用户态栈切换代替系统线程切换。</p>
+
+<h2 id="s5">5. 性能向数据结构与技巧</h2>
+<table>
+<tr><th>技术</th><th>出处</th><th>要点</th></tr>
+<tr><td>列式布局 / SoA</td><td>ClickHouse、DuckDB</td><td>结构体数组改成数组结构体，提升 cache 命中与 SIMD 友好度</td></tr>
+<tr><td>SIMD intrinsics</td><td>ClickHouse、llama.cpp</td><td><code>immintrin.h</code>/NEON，手写向量化热点循环</td></tr>
+<tr><td>零拷贝</td><td>LLVM <code>StringRef</code>、ClickHouse <code>ReadBuffer</code></td><td>视图 + 指针推进，避免中间字符串拷贝</td></tr>
+<tr><td>紧凑存储 / 位压缩</td><td>ClickHouse 列压缩、LLVM bitcode</td><td>位域、varint、字典编码压缩内存与 IO</td></tr>
+<tr><td>分支预测提示</td><td>LLVM、ClickHouse</td><td><code>[[likely]]</code>/<code>__builtin_expect</code> 指导热点分支布局</td></tr>
+<tr><td>对齐分配</td><td>LLVM <code>AlignedCharArray</code></td><td><code>alignas</code> + 手动对齐，满足 SIMD 与 DMA</td></tr>
+<tr><td><code>variant</code> 替代 union</td><td>现代 LLVM / DuckDB</td><td>类型安全的标签联合，消除裸 union 的 UB 风险</td></tr>
+<tr><td>延迟初始化</td><td>Qt <code>Q_GLOBAL_STATIC</code></td><td>函数内局部 static，首次使用时构造，线程安全</td></tr>
+</table>
+
+<h2 id="s6">6. 架构级模式</h2>
+<h3>6.1 插件架构</h3>
+<p><b>出处</b>：LLVM Pass 插件（<code>.so</code> 动态加载）、Qt 插件系统、KDE <code>KPlugin</code>、Godot GDExtension。</p>
+<pre><code>class IPlugin { public: virtual ~IPlugin() = default; virtual void run() = 0; };
+class PluginRegistry {
+  std::unordered_map&lt;std::string, std::function&lt;std::unique_ptr&lt;IPlugin&gt;()&gt;&gt; creators_;
+public:
+  void registerPlugin(std::string name, std::function&lt;std::unique_ptr&lt;IPlugin&gt;()&gt; f);
+  std::unique_ptr&lt;IPlugin&gt; create(const std::string&amp; name);
+};
+// 插件侧：extern "C" 导出 C 接口，跨编译器 / 跨 ABI 稳定
+extern "C" void registerPlugin(PluginRegistry* r) {
+  r-&gt;registerPlugin("x", []{ return std::make_unique&lt;X&gt;(); });
+}</code></pre>
+<div class="warn"><b>关键</b>：跨动态库边界用 <code>extern "C"</code> 稳定 ABI，避免在边界传递 STL 容器。</div>
+<h3>6.2 分层与编译防火墙</h3>
+<p><b>出处</b>：LLVM 三层设计（ADT 基础层 → IR 中间层 → 目标后端层）；上层依赖下层，下层绝不反向依赖。收益：改动局部化、编译时间可控、每层可独立测试。</p>
+<h3>6.3 依赖注入</h3>
+<pre><code>class Service {
+  Dependency&amp; dep_;  // 构造时注入，不自己 new
+public: explicit Service(Dependency&amp; dep) : dep_(dep) {}
+};</code></pre>
+<p>收益：可测试（注入 mock）、可替换实现、消除隐藏全局依赖。</p>
+<h3>6.4 事件驱动</h3>
+<pre><code>while (running) {
+  while (auto event = queue.tryPop()) dispatch(*event);
+  update(deltaTime);
+  render();
+}</code></pre>
+
+<h2 id="s7">7. 技术 → 项目速查表</h2>
+<table>
+<tr><th>想抽离的技术</th><th>去哪个项目找</th><th>具体位置 / 类名</th></tr>
+<tr><td>Bump allocator / Arena</td><td>LLVM、ClickHouse</td><td><code>Support/Allocator.h</code>、<code>Common/Arena.h</code></td></tr>
+<tr><td>对象池 / placement new</td><td>LLVM、boost</td><td><code>StringMapImpl</code>、<code>boost::pool</code></td></tr>
+<tr><td>线程池（CPU/IO 分离）</td><td>ClickHouse</td><td><code>Common/ThreadPool.h</code>、<code>IOThreadPool::get()</code></td></tr>
+<tr><td>字符串驻留</td><td>Clang</td><td><code>IdentifierTable</code></td></tr>
+<tr><td>视图类型</td><td>LLVM、STL</td><td><code>StringRef</code>、<code>ArrayRef</code>、<code>std::span</code></td></tr>
+<tr><td>侵入式引用计数</td><td>LLVM、Chromium</td><td><code>IntrusiveRefCntPtr</code>、<code>scoped_refptr</code></td></tr>
+<tr><td>零分配回调</td><td>LLVM</td><td><code>function_ref</code></td></tr>
+<tr><td>Pimpl / 隐式共享</td><td>Qt</td><td><code>Q_D</code>、<code>QSharedDataPointer</code></td></tr>
+<tr><td>SSO 小容器</td><td>LLVM</td><td><code>SmallVector</code>、<code>SmallString</code></td></tr>
+<tr><td>CRTP 静态多态</td><td>LLVM</td><td><code>isa</code>/<code>cast</code>/<code>dyn_cast</code>、<code>InstVisitor</code></td></tr>
+<tr><td>插件架构</td><td>LLVM、Qt、Godot</td><td><code>PassPlugin</code>、<code>QPluginLoader</code>、GDExtension</td></tr>
+<tr><td>管道 / 策略链</td><td>ClickHouse、Clang</td><td><code>IProcessor</code>、<code>PassManager</code></td></tr>
+<tr><td>SIMD / 列式布局</td><td>ClickHouse、DuckDB</td><td><code>Column*.h</code>、simd 目录</td></tr>
+<tr><td>Fiber / 协程</td><td>ClickHouse、Boost</td><td>fiber 调度器、<code>Boost.Context</code></td></tr>
+</table>
+
+<h2 id="s8">8. 落地建议：从"看懂"到"用上"</h2>
+<ol>
+<li><b>先抄一个池化</b>：选 <code>BumpAllocator</code> 或 <code>ObjectPool</code>，替换一处高频 <code>new</code>，用性能计数器验证收益。</li>
+<li><b>再抄视图类型</b>：把 <code>const std::string&amp;</code> 参数改成 <code>string_view</code>/<code>StringRef</code>，消灭临时 string。</li>
+<li><b>然后抄 function_ref</b>：把内部回调从 <code>std::function</code> 换成 <code>function_ref</code>，观察堆分配下降。</li>
+<li><b>架构层最后动</b>：插件化和管道化改动大，等前面跑顺了再引入。</li>
+<li><b>每项都配测试</b>：把原项目的 unittest 一起移植，这是判断"抄对了没有"的唯一标准。</li>
+</ol>
+<div class="tip"><b>顺序建议</b>：池化 → 视图 → 类型擦除 → 设计模式 → 架构模式。收益递减、风险递增。</div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">文档基于 LLVM、ClickHouse、Qt、Chromium、Clang、RocksDB、Godot 等项目的源码实践整理。</p>
+
+</main>
+</div>
+</body>
+</html>
