@@ -1,6 +1,7 @@
 #include "test_support/capturing_logger.h"
 #include <foundation/config.h>
 #include <foundation/log.h>
+#include <foundation/log_scope.h>
 #include <gtest/gtest.h>
 #include <cstdio>
 #include <filesystem>
@@ -40,6 +41,24 @@ TEST(FoundationLog, DefaultImplementationsAreAvailable) {
 
   foundation::NullLogger nullLogger;
   EXPECT_NE(nullLogger.withContext("test"), nullptr);
+}
+
+TEST(FoundationLogScope, RoutesToScopeAndFallsBackToNull) {
+  foundation::logInfo("before scope");  // 无作用域：走 NullLogger，不崩
+  EXPECT_NO_THROW(foundation::logError("still safe"));
+
+  CapturingLogger capture;
+  {
+    foundation::ScopedLogger scope(capture);
+    foundation::logInfo("scoped message");
+  }
+
+  ASSERT_EQ(capture.entries().size(), 1u);
+  EXPECT_EQ(capture.entries()[0].level, "INFO");
+  EXPECT_EQ(capture.entries()[0].message, "scoped message");
+
+  foundation::logInfo("after scope");  // 作用域结束：不再进入 capture
+  EXPECT_EQ(capture.entries().size(), 1u);
 }
 
 TEST(FoundationConfig, SetGetAndDefaults) {

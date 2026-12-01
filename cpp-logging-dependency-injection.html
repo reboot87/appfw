@@ -56,7 +56,7 @@
   <a href="#s4">4. 不同场景的实现</a>
   <a href="#s5">5. 为什么不回到插件化日志</a>
   <a href="#s6">6. 配置也用同样方式</a>
-  <a href="#s7">7. 三条纪律</a>
+  <a href="#s7">7. 纪律与作用域 logger</a>
   <a href="#s8">8. 脚手架重构</a>
   <a href="#s9">9. 一句话总结</a>
 </nav>
@@ -202,27 +202,52 @@ struct PluginContext {
 };</code></pre>
 <p>场景差异：开发用 <code>FileConfig</code>（读本地文件），测试用 <code>MapConfig</code>（内存 map），生产用 <code>EnvConfig</code>（环境变量）+ 远程配置。<b>同一套代码，main 里换实现。</b></p>
 
-<h2 id="s7">7. 三条纪律</h2>
+<h2 id="s7">7. 纪律与“传参变多”的处理</h2>
 <ol>
 <li><b>接口在 foundation，实现由外部注入</b> —— core 和插件都只认接口。</li>
-<li><b>依赖显式传递，不查找</b> —— 不出现 <code>acquire&lt;ILogger&gt;()</code>，不出现全局 <code>LOG_*</code> 宏。</li>
+<li><b>不查找日志实现</b> —— 不出现 <code>acquire&lt;ILogger&gt;()</code>；全局可变的 <code>LOG_*</code> 禁止，但允许显式作用域内的 <code>logInfo()</code> / <code>logError()</code>。</li>
 <li><b>Composition Root 唯一决定实现</b> —— 全程序只有 main 一处 new 具体日志类。</li>
 </ol>
+
+<h3>7.1 作用域 logger：减少层层传参</h3>
+<pre><code>// main.cpp：Composition Root 仍然显式注入
+foundation::ScopedLogger logScope(*logger);
+return core::runApplication(*logger, config);
+
+// 插件边界：仍然从 PluginContext 拿到 logger
+logger_ = ctx.logger.withContext(info_.name);
+foundation::ScopedLogger scope(*logger_);
+
+// 深层辅助函数不再需要 logger 参数
+if (!subscribeToReady(ctx.services)) {
+  foundation::logError("core.event_bus not available");
+  return false;
+}</code></pre>
+<p><code>foundation::logInfo()</code> / <code>logError()</code> 从 <code>ScopedLogger::current()</code> 取当前作用域的 logger；没有作用域时回退到 <code>NullLogger</code>，不会崩。</p>
+<table>
+<tr><th>旧全局 LOG_*</th><th>作用域 logger</th></tr>
+<tr><td>全局可变状态（level/context/sink）</td><td>无可变全局状态，只有当前作用域指针</td></tr>
+<tr><td>谁都能改，影响所有人</td><td>由 Composition Root / 插件边界显式设置</td></tr>
+<tr><td>测试污染严重</td><td>测试可设置自己的 CapturingLogger 作用域</td></tr>
+<tr><td>依赖隐藏且无生命周期</td><td>RAII 管理，离开作用域自动恢复</td></tr>
+</table>
+<div class="warn"><b>使用边界</b>：模块内部深层辅助函数适合用作用域 logger；跨模块公共 API 仍应显式写 <code>ILogger&amp;</code> 或 <code>PluginContext</code>；异步回调不要直接依赖作用域，应捕获 <code>shared_ptr&lt;ILogger&gt;</code>；<code>thread_local</code> 意味着子线程不会继承父线程作用域。</div>
 
 <h2 id="s8">8. 脚手架重构</h2>
 <table>
 <tr><th>改动</th><th>内容</th></tr>
 <tr><td><code>foundation/log.h</code></td><td><code>ILogger</code> 接口 + <code>StdoutLogger</code> / <code>NullLogger</code> 默认实现</td></tr>
+<tr><td><code>foundation/log_scope.h/.cpp</code></td><td><code>ScopedLogger</code> + <code>logInfo()</code> / <code>logError()</code>，减少层层传参</td></tr>
 <tr><td><code>foundation/config.h</code></td><td><code>IConfig</code> 接口 + <code>MapConfig</code> 默认实现</td></tr>
 <tr><td><code>include/core/plugin.h</code></td><td><code>initialize(PluginContext)</code> 替代 <code>initialize(ServiceRegistry&amp;)</code></td></tr>
 <tr><td><code>core/application.cpp</code></td><td><code>Application(ILogger&amp;, IConfig&amp;)</code>，注入给插件</td></tr>
-<tr><td><code>core/main.cpp</code></td><td>Composition Root，按场景选实现</td></tr>
-<tr><td><code>plugins/network/</code></td><td>用 <code>ctx.logger.withContext()</code>，不查找日志</td></tr>
-<tr><td><code>tests/</code></td><td>注入 <code>CapturingLogger</code> 断言日志内容</td></tr>
+<tr><td><code>core/main.cpp</code></td><td>Composition Root，按场景选实现并设置根作用域</td></tr>
+<tr><td><code>plugins/network/</code></td><td>用 <code>ctx.logger.withContext()</code>；辅助函数用作用域日志</td></tr>
+<tr><td><code>tests/</code></td><td>注入 <code>CapturingLogger</code> 断言日志内容；验证作用域回退</td></tr>
 </table>
 
 <h2 id="s9">9. 一句话总结</h2>
-<div class="rule"><b>日志实现不由使用方决定——由 main（Composition Root）决定并注入。core 和插件只依赖 <code>ILogger&amp;</code> 接口，通过构造函数/上下文显式传递；不同场景换实现只改一处。</b></div>
+<div class="rule"><b>日志实现不由使用方决定——由 main（Composition Root）决定并注入。core 和插件只依赖 <code>ILogger&amp;</code> 接口，通过构造函数/上下文显式传递；模块内部可用作用域 logger 减少传参；不同场景换实现只改一处。</b></div>
 
 <p class="subtitle" style="margin-top:44px">本文是日志方案的最终定稿：从“插件化”→“foundation 全局函数”→“依赖注入”三步演进，DI 同时满足“实现可替换”和“依赖可见”。</p>
 

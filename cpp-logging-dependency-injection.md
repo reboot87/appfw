@@ -190,11 +190,52 @@ struct PluginContext {
 
 ---
 
-## 7. 三条纪律
+## 7. 纪律与“传参变多”的处理
 
 1. **接口在 foundation，实现由外部注入** —— core 和插件都只认接口
-2. **依赖显式传递，不查找** —— 不出现 `acquire<ILogger>()`，不出现全局 `LOG_*` 宏
+2. **不查找日志实现** —— 不出现 `acquire<ILogger>()`；全局可变的 `LOG_*` 禁止，但允许显式作用域内的 `logInfo()` / `logError()`
 3. **Composition Root 唯一决定实现** —— 全程序只有 main 一处 `new` 具体日志类
+
+### 7.1 作用域 logger：减少层层传参
+
+依赖显式传递的代价是调用链变长。解决方式不是回到全局函数，而是**在边界处注入一次，然后设置作用域**：
+
+```cpp
+// main.cpp：Composition Root 仍然显式注入
+foundation::ScopedLogger logScope(*logger);
+return core::runApplication(*logger, config);
+```
+
+```cpp
+// 插件边界：仍然从 PluginContext 拿到 logger
+logger_ = ctx.logger.withContext(info_.name);
+foundation::ScopedLogger scope(*logger_);
+
+// 深层辅助函数不再需要 logger 参数
+if (!subscribeToReady(ctx.services)) {
+  foundation::logError("core.event_bus not available");
+  return false;
+}
+```
+
+`foundation::logInfo()` / `logError()` 等函数从 `ScopedLogger::current()` 取当前作用域的 logger。没有作用域时回退到 `NullLogger`，不会崩。
+
+**这和旧全局函数的区别**：
+
+| 旧全局 `LOG_*` | 作用域 logger |
+|---|---|
+| 全局可变状态（level/context/sink） | 无可变全局状态，只有当前作用域指针 |
+| 谁都能改，影响所有人 | 由 Composition Root / 插件边界显式设置 |
+| 测试污染严重 | 测试可设置自己的 `CapturingLogger` 作用域 |
+| 依赖隐藏且无生命周期 | RAII 管理，离开作用域自动恢复 |
+
+### 7.2 使用边界
+
+- ✅ 适合：同一个模块内部的深层辅助函数，避免把 logger 传五六层
+- ✅ 适合：`main()` 和 `initialize()` 这类边界函数设置一次作用域
+- ❌ 不适合：跨模块公共 API —— 公共签名仍应显式写 `ILogger&` 或 `PluginContext`
+- ❌ 不适合：异步回调直接依赖作用域 —— 应捕获 `shared_ptr<ILogger>` / `weak_ptr<ILogger>`
+- ⚠️ 多线程：`thread_local`，子线程不会继承父线程作用域，需要自己设置
 
 ---
 
@@ -204,18 +245,19 @@ struct PluginContext {
 |---|---|
 | `foundation/log.h` | 改为 `ILogger` 接口 + `StdoutLogger` / `NullLogger` 默认实现 |
 | `foundation/log.cpp` | 实现默认 logger（无全局状态） |
+| `foundation/log_scope.h/.cpp` | `ScopedLogger` + `logInfo()` / `logError()`，减少层层传参 |
 | `core/plugin.h` | `initialize(PluginContext)` 替代 `initialize(ServiceRegistry&)` |
 | `core/application.cpp` | `Application(ILogger&, IConfig&)`，注入给插件 |
-| `core/src/main.cpp` | Composition Root，按场景选实现 |
-| `plugins/network/` | 用 `ctx.logger.withContext(...)` |
-| `tests/` | 注入 `CapturingLogger` 断言日志内容 |
+| `core/src/main.cpp` | Composition Root，按场景选实现并设置根作用域 |
+| `plugins/network/` | 用 `ctx.logger.withContext(...)`；辅助函数用作用域日志 |
+| `tests/` | 注入 `CapturingLogger` 断言日志内容；验证作用域回退 |
 
 ---
 
 ## 9. 一句话总结
 
 > **日志实现不由使用方决定——由 main（Composition Root）决定并注入。
-> core 和插件只依赖 `ILogger&` 接口，通过构造函数/上下文显式传递；不同场景换实现只改一处。**
+> core 和插件只依赖 `ILogger&` 接口，通过构造函数/上下文显式传递；模块内部可用作用域 logger 减少传参；不同场景换实现只改一处。**
 
 ---
 

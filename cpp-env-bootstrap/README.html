@@ -128,7 +128,7 @@ core.dll（Application / 插件管理器 / 服务注册表 / 事件总线）
   └─ 通过 PluginContext 接收注入依赖
        ↓
 foundation.dll（ILogger / IConfig 接口 + 默认实现）</code></pre>
-<div class="tip"><b>日志/配置不是插件，也不是全局函数</b>：接口在 foundation，实现由 <code>main()</code> 在启动时选择并显式注入。开发可用 <code>StdoutLogger</code>，测试可注入 <code>CapturingLogger</code>，性能模式可换 <code>NullLogger</code>，业务代码不用改。<code>withContext()</code> 派生带上下文的子 logger，替代全局 <code>setContext()</code>。</div>
+<div class="tip"><b>日志/配置不是插件，也不是全局函数</b>：接口在 foundation，实现由 <code>main()</code> 在启动时选择并显式注入。开发可用 <code>StdoutLogger</code>，测试可注入 <code>CapturingLogger</code>，性能模式可换 <code>NullLogger</code>，业务代码不用改。<code>withContext()</code> 派生带上下文的子 logger，替代全局 <code>setContext()</code>。模块内部可用 <code>foundation::ScopedLogger</code> + <code>logInfo()</code> 减少层层传参，边界处仍显式注入。</div>
 
 <h2 id="s3">3. 测试环境</h2>
 <h3>3.1 单元测试</h3>

@@ -130,7 +130,7 @@ bool initialize(const core::PluginContext& ctx) override {
 }
 ```
 
-`withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。
+`withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `foundation::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
 
 ### 2.2 构建产物
 

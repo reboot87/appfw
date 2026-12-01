@@ -1,6 +1,7 @@
 #include <core/application.h>
 #include <core/core_api.h>
 #include <foundation/log.h>
+#include <foundation/log_scope.h>
 #include <foundation/config.h>
 #include <iostream>
 #include <string>
@@ -55,10 +56,14 @@ int main(int argc, char** argv) {
   config.loadFromFile("app.conf");
   auto logger = makeLogger(config);
 
+  // 根作用域：Composition Root 仍然显式注入 logger，
+  // 但深层代码可以用 logInfo()/logError() 而不必层层传参。
+  foundation::ScopedLogger logScope(*logger);
+
   try {
     return core::runApplication(*logger, config);   // 显式注入
   } catch (const std::exception& e) {
-    logger->fatal(std::string("fatal error: ") + e.what());
+    foundation::logFatal(std::string("fatal error: ") + e.what());
     return 1;
   }
 }

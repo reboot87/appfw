@@ -1,25 +1,46 @@
 #include <core/plugin.h>
 #include <core/event_bus.h>
 #include <foundation/log.h>
+#include <foundation/log_scope.h>
 #include <memory>
 #include <string>
 
 // 示例插件：演示自注册 + 通过 PluginContext 接收注入依赖。
-// 插件不查找日志、不创建日志实现，只用 ILogger 接口。
+// 边界处仍然显式注入；内部辅助函数通过作用域 logger 写日志，不再层层传参。
 class NetworkPlugin final : public core::IPlugin {
 public:
   const core::PluginInfo& info() const override { return info_; }
 
   bool initialize(const core::PluginContext& ctx) override {
-    // 从注入的根 logger 派生带插件上下文的 logger，并持有它，
-    // 这样 initialize 之外的回调/关闭阶段也能安全使用。
+    // 从注入的根 logger 派生带插件上下文的 logger，并持有它。
     logger_ = ctx.logger.withContext(info_.name);
-    logger_->info("network plugin initializing");
 
-    auto* bus = ctx.services.acquire<core::EventBus>("core.event_bus");
-    if (!bus) {
-      logger_->error("core.event_bus not available");
+    // 设置插件作用域：下面的 initialize 代码和被调用的辅助函数
+    // 都可以直接用 logInfo()/logError()，无需再传 logger 参数。
+    foundation::ScopedLogger scope(*logger_);
+    foundation::logInfo("network plugin initializing");
+
+    if (!subscribeToReady(ctx.services)) {
       return false;  // 依赖缺失时返回 false，不崩溃
+    }
+    return true;
+  }
+
+  void shutdown() override {
+    if (logger_) {
+      foundation::ScopedLogger scope(*logger_);
+      foundation::logInfo("network plugin shutting down");
+    }
+    // 实际项目中这里还要取消订阅、停线程、释放连接。
+  }
+
+private:
+  // 注意：这里没有 logger 参数。日志来自 initialize() 设置的作用域。
+  bool subscribeToReady(core::ServiceRegistry& services) {
+    auto* bus = services.acquire<core::EventBus>("core.event_bus");
+    if (!bus) {
+      foundation::logError("core.event_bus not available");
+      return false;
     }
 
     std::weak_ptr<foundation::ILogger> weakLog = logger_;
@@ -32,14 +53,6 @@ public:
     return true;
   }
 
-  void shutdown() override {
-    if (logger_) {
-      logger_->info("network plugin shutting down");
-    }
-    // 实际项目中这里还要取消订阅、停线程、释放连接。
-  }
-
-private:
   core::PluginInfo info_{"network", "1.0.0", {}};
   std::shared_ptr<foundation::ILogger> logger_;
 };

@@ -3,6 +3,7 @@
 
 add_library(foundation SHARED
   src/log.cpp
+  src/log_scope.cpp
   src/config.cpp
 )
 add_library(foundation::foundation ALIAS foundation)
