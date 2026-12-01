@@ -1,5 +1,5 @@
 # foundation：独立基础库（DLL），不是插件
-# core 和所有插件都链接它，全局状态唯一
+# 定义 ILogger/IConfig 接口和默认实现；实例由 Composition Root 注入
 
 add_library(foundation SHARED
   src/log.cpp

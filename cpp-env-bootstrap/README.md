@@ -91,23 +91,46 @@ cmake --build build
 | `cmake/CompilerOptions.cmake` | 统一编译选项 + **CRT 一致性**（Debug 全 /MDd，Release 全 /MD） |
 | `cmake/Sanitizers.cmake` | ASan/UBSan/TSan 开关，独立构建 |
 | `cmake/Plugin.cmake` | `add_core_plugin()` / `add_plugin_test()` 辅助函数 |
-| `foundation/` | **独立基础库**（日志/配置，非插件，core 和插件都链接） |
-| `include/core/` | 公开稳定头文件（plugin.h / service_registry.h / event_bus.h） |
-| `core/src/` | core 实现 + main |
-| `plugins/network/` | 示例插件（自注册演示，直接用 foundation 日志） |
+| `foundation/` | **独立基础库**（日志/配置接口 + 默认实现，非插件） |
+| `include/core/` | 公开稳定头文件（application.h / plugin.h / service_registry.h / event_bus.h） |
+| `core/src/` | core 实现 + Composition Root（main） |
+| `plugins/network/` | 示例插件（自注册演示，通过 `PluginContext` 使用注入依赖） |
 | `tests/` | GTest 单元测试 + foundation 测试 + 插件生命周期测试 |
 
-### 2.1.1 三层架构
+### 2.1.1 分层与依赖注入
 
 ```
-插件层（network / 业务插件）── 链接 foundation + core
-    ↓
-core.dll（插件管理器/服务注册表/事件总线）── 链接 foundation
-    ↓
-foundation.dll（日志/配置）── 永远存在，非插件
+Composition Root（core/src/main.cpp）
+  └─ 唯一决定注入哪个 ILogger / IConfig 实现
+       ↓
+core.dll（Application / 插件管理器 / 服务注册表 / 事件总线）
+  └─ 只持有 ILogger& / IConfig&，不创建具体实现
+       ↓
+插件层（network / 业务插件）
+  └─ 通过 PluginContext 接收注入依赖
+       ↓
+foundation.dll（ILogger / IConfig 接口 + StdoutLogger / NullLogger / MapConfig）
 ```
 
-**日志/配置是编译期依赖，不是运行时服务**——不存在"日志插件没加载"的问题，无需注入和缓冲。
+**日志/配置不是插件，也不是全局函数**：接口在 foundation，实现由 `main()` 在启动时选择并显式注入。core 和插件都只依赖接口，所以开发可用 `StdoutLogger`，测试可注入 `CapturingLogger`，性能模式可换 `NullLogger`，无需修改业务代码。
+
+```cpp
+// main.cpp：Composition Root
+foundation::MapConfig config;
+config.loadFromFile("app.conf");
+auto logger = makeLogger(config);              // 唯一决定实现的地方
+return core::runApplication(*logger, config); // 显式注入
+
+// 插件：只使用注入的接口
+bool initialize(const core::PluginContext& ctx) override {
+  logger_ = ctx.logger.withContext(info_.name);
+  logger_->info("network plugin initializing");
+  auto* bus = ctx.services.acquire<core::EventBus>("core.event_bus");
+  return bus != nullptr;
+}
+```
+
+`withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。
 
 ### 2.2 构建产物
 
@@ -134,7 +157,8 @@ ctest --test-dir build --output-on-failure
 
 已包含的测试：
 - `test_service_registry.cpp`：服务注册/获取/释放
-- `test_network_lifecycle.cpp`：插件初始化/关闭、**依赖缺失时返回 false 而非崩溃**
+- `test_foundation.cpp`：`StdoutLogger` / `NullLogger` / `MapConfig` / `CapturingLogger`，验证实现可替换
+- `test_network_lifecycle.cpp`：插件通过 `PluginContext` 使用注入日志；依赖缺失时返回 false 而非崩溃
 
 ### 3.2 Sanitizer 构建（崩溃预防）
 

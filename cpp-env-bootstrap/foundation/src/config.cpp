@@ -2,55 +2,52 @@
 #include <unordered_map>
 #include <mutex>
 #include <fstream>
-#include <sstream>
 
-namespace foundation::config {
-namespace {
+namespace foundation {
 
-std::mutex g_mutex;
-std::unordered_map<std::string, std::string> g_values;
+struct MapConfig::Impl {
+  std::mutex mutex;
+  std::unordered_map<std::string, std::string> values;
+};
 
-} // namespace
+MapConfig::MapConfig() : impl_(std::make_unique<Impl>()) {}
 
-std::string getString(std::string_view key, std::string_view default_value) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  auto it = g_values.find(std::string(key));
-  return it == g_values.end() ? std::string(default_value) : it->second;
+std::string MapConfig::getString(std::string_view key, std::string_view def) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  auto it = impl_->values.find(std::string(key));
+  return it == impl_->values.end() ? std::string(def) : it->second;
 }
 
-int getInt(std::string_view key, int default_value) {
-  auto value = getString(key, std::to_string(default_value));
-  try { return std::stoi(value); } catch (...) { return default_value; }
+int MapConfig::getInt(std::string_view key, int def) {
+  auto value = getString(key, std::to_string(def));
+  try { return std::stoi(value); } catch (...) { return def; }
 }
 
-bool getBool(std::string_view key, bool default_value) {
-  auto value = getString(key, default_value ? "true" : "false");
+bool MapConfig::getBool(std::string_view key, bool def) {
+  auto value = getString(key, def ? "true" : "false");
   return value == "true" || value == "1" || value == "yes";
 }
 
-void set(std::string_view key, std::string_view value) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  g_values[std::string(key)] = std::string(value);
+void MapConfig::set(std::string_view key, std::string_view value) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->values[std::string(key)] = std::string(value);
 }
 
-bool loadFromFile(std::string_view path) {
+bool MapConfig::loadFromFile(std::string_view path) {
   std::ifstream file(std::string(path));
   if (!file.is_open()) return false;
-  std::lock_guard<std::mutex> lock(g_mutex);
   std::string line;
   while (std::getline(file, line)) {
     auto pos = line.find('=');
     if (pos == std::string::npos) continue;
-    std::string key = line.substr(0, pos);
-    std::string value = line.substr(pos + 1);
-    g_values[key] = value;
+    set(line.substr(0, pos), line.substr(pos + 1));
   }
   return true;
 }
 
-void clear() {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  g_values.clear();
+void MapConfig::clear() {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->values.clear();
 }
 
-} // namespace foundation::config
+} // namespace foundation

@@ -1,9 +1,13 @@
+#include <core/application.h>
 #include <core/core_api.h>
+#include <foundation/log.h>
+#include <foundation/config.h>
 #include <iostream>
 #include <string>
 #include <exception>
+#include <memory>
 
-// 崩溃处理器接口：当前为占位实现，后续接入 crashpad/breakpad 时替换
+// 崩溃处理器占位（后续接入 crashpad/breakpad）
 namespace core {
 class CrashHandler {
 public:
@@ -23,22 +27,38 @@ private:
 };
 }
 
-int runApplication();
+namespace {
+
+// Composition Root：全程序唯一决定"用哪个实现"的地方
+// 不同场景换实现，只改这个函数（编译宏 / 配置开关 / 命令行参数）
+std::unique_ptr<foundation::ILogger> makeLogger(foundation::IConfig& config) {
+  auto backend = config.getString("log.backend", "stdout");
+  if (backend == "null") {
+    return std::make_unique<foundation::NullLogger>();
+  }
+  // 默认标准输出。实际项目里这里可加 FileLogger / SyslogLogger / QtLogger 等
+  return std::make_unique<foundation::StdoutLogger>();
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
   (void)argc; (void)argv;
 
-  // 崩溃处理器必须在最前面初始化（含插件加载阶段）
+  // 崩溃处理器最早初始化（含插件加载阶段）
   core::CrashHandler::instance().initialize({
-    "crashes",
-    core::appVersion(),
-    core::gitCommitHash()
+    "crashes", core::appVersion(), core::gitCommitHash()
   });
 
+  // 入口处组装依赖：先配置，再由配置决定日志实现
+  foundation::MapConfig config;
+  config.loadFromFile("app.conf");
+  auto logger = makeLogger(config);
+
   try {
-    return runApplication();
+    return core::runApplication(*logger, config);   // 显式注入
   } catch (const std::exception& e) {
-    std::cerr << "Fatal error: " << e.what() << "\n";
+    logger->fatal(std::string("fatal error: ") + e.what());
     return 1;
   }
 }

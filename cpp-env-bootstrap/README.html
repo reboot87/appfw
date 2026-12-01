@@ -104,11 +104,11 @@ cmake --build build
 <tr><td><code>cmake/CompilerOptions.cmake</code></td><td>统一编译选项 + <b>CRT 一致性</b>（Debug 全 /MDd，Release 全 /MD）</td></tr>
 <tr><td><code>cmake/Sanitizers.cmake</code></td><td>ASan/UBSan/TSan 开关，独立构建</td></tr>
 <tr><td><code>cmake/Plugin.cmake</code></td><td><code>add_core_plugin()</code> / <code>add_plugin_test()</code> 辅助函数</td></tr>
-<tr><td><code>foundation/</code></td><td><b>独立基础库</b>（日志/配置，非插件，core 和插件都链接）</td></tr>
-<tr><td><code>include/core/</code></td><td>公开稳定头文件（plugin.h / service_registry.h / event_bus.h）</td></tr>
-<tr><td><code>core/src/</code></td><td>core 实现 + main</td></tr>
-<tr><td><code>plugins/network/</code></td><td>示例插件（自注册演示）</td></tr>
-<tr><td><code>tests/</code></td><td>GTest 单元测试 + 插件生命周期测试</td></tr>
+<tr><td><code>foundation/</code></td><td><b>独立基础库</b>（日志/配置接口 + 默认实现，非插件）</td></tr>
+<tr><td><code>include/core/</code></td><td>公开稳定头文件（application.h / plugin.h / service_registry.h / event_bus.h）</td></tr>
+<tr><td><code>core/src/</code></td><td>core 实现 + Composition Root（main）</td></tr>
+<tr><td><code>plugins/network/</code></td><td>示例插件（自注册演示，通过 <code>PluginContext</code> 使用注入依赖）</td></tr>
+<tr><td><code>tests/</code></td><td>GTest 单元测试 + foundation 测试 + 插件生命周期测试</td></tr>
 </table>
 <h3>构建产物</h3>
 <pre><code>build/bin/
@@ -117,12 +117,23 @@ cmake --build build
 ├── foundation.dll       # 基础库（日志/配置）
 └── plugins/
     └── network_plugin.dll</code></pre>
-<div class="tip"><b>三层架构</b>：插件层（链接 foundation + core）→ core.dll（链接 foundation）→ foundation.dll（日志/配置，永远存在）。日志是编译期依赖，不是运行时服务，不存在"日志插件没加载"的问题。</div>
+<h3>分层与依赖注入</h3>
+<pre><code>Composition Root（core/src/main.cpp）
+  └─ 唯一决定注入哪个 ILogger / IConfig 实现
+       ↓
+core.dll（Application / 插件管理器 / 服务注册表 / 事件总线）
+  └─ 只持有 ILogger&amp; / IConfig&amp;，不创建具体实现
+       ↓
+插件层（network / 业务插件）
+  └─ 通过 PluginContext 接收注入依赖
+       ↓
+foundation.dll（ILogger / IConfig 接口 + 默认实现）</code></pre>
+<div class="tip"><b>日志/配置不是插件，也不是全局函数</b>：接口在 foundation，实现由 <code>main()</code> 在启动时选择并显式注入。开发可用 <code>StdoutLogger</code>，测试可注入 <code>CapturingLogger</code>，性能模式可换 <code>NullLogger</code>，业务代码不用改。<code>withContext()</code> 派生带上下文的子 logger，替代全局 <code>setContext()</code>。</div>
 
 <h2 id="s3">3. 测试环境</h2>
 <h3>3.1 单元测试</h3>
 <pre><code>ctest --test-dir build --output-on-failure</code></pre>
-<p>GTest 由 <code>FetchContent</code> 自动拉取，无需手动安装。已含测试：服务注册/获取/释放、插件生命周期、<b>依赖缺失时返回 false 而非崩溃</b>。</p>
+<p>GTest 由 <code>FetchContent</code> 自动拉取，无需手动安装。已含测试：服务注册/获取/释放、<code>StdoutLogger</code>/<code>NullLogger</code>/<code>MapConfig</code>/<code>CapturingLogger</code>、插件通过 <code>PluginContext</code> 使用注入日志、<b>依赖缺失时返回 false 而非崩溃</b>。</p>
 <h3>3.2 Sanitizer 构建（崩溃预防）</h3>
 <pre><code>cmake -S . -B build-asan -DENABLE_ASAN=ON -DENABLE_UBSAN=ON -DCMAKE_BUILD_TYPE=Debug -G Ninja
 cmake --build build-asan

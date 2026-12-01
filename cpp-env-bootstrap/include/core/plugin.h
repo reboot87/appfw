@@ -1,6 +1,8 @@
 #pragma once
 #include <core/core_api.h>
 #include <core/service_registry.h>
+#include <foundation/log.h>
+#include <foundation/config.h>
 #include <string>
 #include <vector>
 #include <memory>
@@ -14,11 +16,18 @@ struct PluginInfo {
   std::vector<std::string> dependencies;
 };
 
+// 插件上下文：注入的依赖都在这里，显式传递，不查找
+struct PluginContext {
+  ServiceRegistry& services;
+  foundation::ILogger& logger;
+  foundation::IConfig& config;
+};
+
 class CORE_API IPlugin {
 public:
   virtual ~IPlugin() = default;
   virtual const PluginInfo& info() const = 0;
-  virtual bool initialize(ServiceRegistry& registry) = 0;
+  virtual bool initialize(const PluginContext& ctx) = 0;
   virtual void shutdown() = 0;
 };
 

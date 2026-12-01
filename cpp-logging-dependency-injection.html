@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>日志用依赖注入：不同场景注入不同实现</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 三种做法的区别</a>
+  <a href="#s1">1. 架构：接口与实现分离</a>
+  <a href="#s2">2. 接口设计</a>
+  <a href="#s3">3. 注入链：main 到插件</a>
+  <a href="#s4">4. 不同场景的实现</a>
+  <a href="#s5">5. 为什么不回到插件化日志</a>
+  <a href="#s6">6. 配置也用同样方式</a>
+  <a href="#s7">7. 三条纪律</a>
+  <a href="#s8">8. 脚手架重构</a>
+  <a href="#s9">9. 一句话总结</a>
+</nav>
+<main>
+
+<h1>日志用依赖注入：不同场景注入不同实现</h1>
+<p class="subtitle">最终定稿：日志/配置是基础能力，但不是全局函数；接口定义在 foundation，实现由 Composition Root 在启动时选择并显式注入。</p>
+
+<div class="warn">需求变化：上一版假设“日志唯一实现、永远不变”，所以用了 foundation 全局函数。现在明确“不同场景用不同日志”——唯一实现假设不成立，正解是<b>依赖注入（DI）</b>。</div>
+
+<h2 id="s0">0. 三种做法的本质区别</h2>
+<table>
+<tr><th>做法</th><th>依赖怎么来的</th><th>问题 / 优点</th></tr>
+<tr><td><b>全局函数</b>（上一版 foundation）</td><td><code>LOG_INFO(...)</code> 硬编码</td><td>❌ 无法替换实现；测试无法隔离</td></tr>
+<tr><td><b>Service Locator</b>（第一版服务注册表）</td><td><code>registry.acquire&lt;ILogger&gt;("core.logger")</code></td><td>❌ 隐藏依赖、字符串 key、拿不到要兜底</td></tr>
+<tr><td><b>依赖注入（本版）</b></td><td>构造时显式传入 <code>ILogger&amp;</code></td><td>✅ 依赖可见、可替换、易测试</td></tr>
+</table>
+<p><b>核心区别</b>：Service Locator 是“我自己去拿”——依赖被隐藏；依赖注入是“别人给我”——依赖写在签名里，一眼看清。</p>
+
+<h2 id="s1">1. 架构：foundation 定义接口，外部注入实现</h2>
+<pre><code>┌──────────────────────────────────────────────┐
+│ Composition Root（main）—— 决定注入哪个实现   │
+│   auto logger = makeLogger(config);           │
+│   core::runApplication(*logger, config);      │
+├──────────────────────────────────────────────┤
+│ core.dll / 插件 —— 只依赖 ILogger 接口        │
+│   Application(ILogger&amp;, IConfig&amp;)            │
+│   PluginContext{ services, logger, config }   │
+├──────────────────────────────────────────────┤
+│ foundation —— 接口定义 + 默认实现             │
+│   ILogger · StdoutLogger · NullLogger         │
+│   场景实现：FileLogger / SyslogLogger / ...   │
+└──────────────────────────────────────────────┘</code></pre>
+<div class="rule"><b>关键</b>：接口定义在 foundation（所有层都要用），实现由外部提供并注入。<b>core 不查找、不创建日志</b>。</div>
+
+<h2 id="s2">2. 接口设计（foundation/log.h）</h2>
+<pre><code>namespace foundation {
+
+class ILogger {
+public:
+  virtual ~ILogger() = default;
+  virtual void debug(std::string_view msg) = 0;
+  virtual void info(std::string_view msg) = 0;
+  virtual void warn(std::string_view msg) = 0;
+  virtual void error(std::string_view msg) = 0;
+  virtual void fatal(std::string_view msg) = 0;
+
+  // 派生带上下文的子 logger（替代全局 context），避免全局状态
+  virtual std::shared_ptr&lt;ILogger&gt; withContext(std::string_view context) = 0;
+};
+
+class StdoutLogger final : public ILogger { /* ... */ };
+class NullLogger final : public ILogger { /* 全部 no-op */ };
+
+} // namespace foundation</code></pre>
+<p><b>为什么用虚接口</b>：运行时根据场景选实现。虚调用开销对日志可忽略（日志本身是 IO 密集）。</p>
+<p><b><code>withContext</code> 的作用</b>：<code>auto log = logger-&gt;withContext("network");</code> 得到一个带前缀的子 logger——替代上一版的全局 <code>setContext</code>，彻底消除全局状态。</p>
+
+<h2 id="s3">3. 注入链：从 main 到插件</h2>
+<h3>3.1 Composition Root（main）—— 唯一决定实现的地方</h3>
+<pre><code>std::unique_ptr&lt;foundation::ILogger&gt; makeLogger(foundation::IConfig&amp; config) {
+  auto backend = config.getString("log.backend", "stdout");
+  if (backend == "null") {
+    return std::make_unique&lt;foundation::NullLogger&gt;();
+  }
+  return std::make_unique&lt;foundation::StdoutLogger&gt;();
+}
+
+foundation::MapConfig config;
+config.loadFromFile("app.conf");
+auto logger = makeLogger(config);
+return core::runApplication(*logger, config);   // 显式注入</code></pre>
+
+<h3>3.2 core 通过构造函数接收</h3>
+<pre><code>class Application {
+public:
+  Application(foundation::ILogger&amp; logger, foundation::IConfig&amp; config)
+    : logger_(logger), config_(config) {}
+private:
+  foundation::ILogger&amp; logger_;
+  foundation::IConfig&amp; config_;
+};</code></pre>
+
+<h3>3.3 插件通过 PluginContext 接收</h3>
+<pre><code>struct PluginContext {
+  ServiceRegistry&amp; services;
+  foundation::ILogger&amp; logger;
+  foundation::IConfig&amp; config;
+};
+
+class IPlugin {
+  virtual bool initialize(const PluginContext&amp; ctx) = 0;
+};
+
+class NetworkPlugin : public IPlugin {
+  bool initialize(const PluginContext&amp; ctx) override {
+    // 从注入的根 logger 派生自己的 logger，并持有它
+    logger_ = ctx.logger.withContext(info_.name);
+    logger_-&gt;info("network plugin initializing");
+    auto* bus = ctx.services.acquire&lt;core::EventBus&gt;("core.event_bus");
+    if (!bus) {
+      logger_-&gt;error("core.event_bus not available");
+      return false;
+    }
+    return true;
+  }
+};</code></pre>
+<p><b>注入链</b>：<code>main → Application → PluginContext → 插件</code>。每一层都显式传递，依赖清晰可见。</p>
+
+<h2 id="s4">4. 不同场景的实现举例</h2>
+<table>
+<tr><th>场景</th><th>注入的 ILogger 实现</th></tr>
+<tr><td>本地开发</td><td><code>StdoutLogger</code></td></tr>
+<tr><td>单元测试</td><td><code>CapturingLogger</code>（内存捕获，断言日志内容）</td></tr>
+<tr><td>生产服务</td><td><code>FileLogger</code> + <code>SyslogLogger</code> 组合</td></tr>
+<tr><td>嵌入式 / 性能模式</td><td><code>NullLogger</code>（零开销）</td></tr>
+<tr><td>GUI 应用</td><td><code>QtLogger</code>（输出到界面日志面板）</td></tr>
+</table>
+<p><b>测试的价值</b>：注入 <code>CapturingLogger</code> 后，可以直接断言“插件初始化失败时写了 error 日志”——这是全局函数方案做不到的。</p>
+
+<h2 id="s5">5. 为什么不回到插件化日志（第一版）</h2>
+<table>
+<tr><th>维度</th><th>DI（本版）</th><th>插件化日志（第一版）</th></tr>
+<tr><td>替换时机</td><td><b>启动时</b>决定</td><td>运行时装卸</td></tr>
+<tr><td>复杂度</td><td>接口 + 构造注入</td><td>setSink + 缓冲 + 两阶段加载</td></tr>
+<tr><td>依赖可见性</td><td>签名里写明</td><td>隐藏在注册表</td></tr>
+<tr><td>适用场景</td><td>不同构建/部署/测试换实现</td><td>运行时热替换实现</td></tr>
+<tr><td>鸡生蛋问题</td><td>无（main 就建好）</td><td>有（需要缓冲和注入机制）</td></tr>
+</table>
+<p>“不同场景用不同日志”通常是<b>启动时决定</b>（不同构建、不同部署、不同测试），不是运行时热切换——所以 DI 足够，不需要插件那套机制。</p>
+
+<h2 id="s6">6. 配置也用同样的方式</h2>
+<pre><code>class IConfig {
+  virtual std::string getString(std::string_view key, std::string_view def) = 0;
+  virtual int getInt(std::string_view key, int def) = 0;
+  virtual bool getBool(std::string_view key, bool def) = 0;
+};
+
+struct PluginContext {
+  ServiceRegistry&amp; services;
+  foundation::ILogger&amp; logger;
+  foundation::IConfig&amp; config;   // 配置也注入
+};</code></pre>
+<p>场景差异：开发用 <code>FileConfig</code>（读本地文件），测试用 <code>MapConfig</code>（内存 map），生产用 <code>EnvConfig</code>（环境变量）+ 远程配置。<b>同一套代码，main 里换实现。</b></p>
+
+<h2 id="s7">7. 三条纪律</h2>
+<ol>
+<li><b>接口在 foundation，实现由外部注入</b> —— core 和插件都只认接口。</li>
+<li><b>依赖显式传递，不查找</b> —— 不出现 <code>acquire&lt;ILogger&gt;()</code>，不出现全局 <code>LOG_*</code> 宏。</li>
+<li><b>Composition Root 唯一决定实现</b> —— 全程序只有 main 一处 new 具体日志类。</li>
+</ol>
+
+<h2 id="s8">8. 脚手架重构</h2>
+<table>
+<tr><th>改动</th><th>内容</th></tr>
+<tr><td><code>foundation/log.h</code></td><td><code>ILogger</code> 接口 + <code>StdoutLogger</code> / <code>NullLogger</code> 默认实现</td></tr>
+<tr><td><code>foundation/config.h</code></td><td><code>IConfig</code> 接口 + <code>MapConfig</code> 默认实现</td></tr>
+<tr><td><code>include/core/plugin.h</code></td><td><code>initialize(PluginContext)</code> 替代 <code>initialize(ServiceRegistry&amp;)</code></td></tr>
+<tr><td><code>core/application.cpp</code></td><td><code>Application(ILogger&amp;, IConfig&amp;)</code>，注入给插件</td></tr>
+<tr><td><code>core/main.cpp</code></td><td>Composition Root，按场景选实现</td></tr>
+<tr><td><code>plugins/network/</code></td><td>用 <code>ctx.logger.withContext()</code>，不查找日志</td></tr>
+<tr><td><code>tests/</code></td><td>注入 <code>CapturingLogger</code> 断言日志内容</td></tr>
+</table>
+
+<h2 id="s9">9. 一句话总结</h2>
+<div class="rule"><b>日志实现不由使用方决定——由 main（Composition Root）决定并注入。core 和插件只依赖 <code>ILogger&amp;</code> 接口，通过构造函数/上下文显式传递；不同场景换实现只改一处。</b></div>
+
+<p class="subtitle" style="margin-top:44px">本文是日志方案的最终定稿：从“插件化”→“foundation 全局函数”→“依赖注入”三步演进，DI 同时满足“实现可替换”和“依赖可见”。</p>
+
+</main>
+</div>
+</body>
+</html>
