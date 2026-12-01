@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>core 的边界：不是所有基础设施都该进 core</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f5; --border: #e3e2dd;
+    --text: #2c2c2a; --muted: #6b6a64; --accent: #185fa5;
+    --green: #0f6e56; --green-bg: #e1f5ee; --blue-bg: #e6f1fb;
+    --amber-bg: #faeeda; --gray-bg: #f1efe8; --red: #a32d2d; --red-bg: #fcebeb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         color: var(--text); background: var(--bg); line-height: 1.7; font-size: 15px; }
+  .layout { display: flex; max-width: 1320px; margin: 0 auto; }
+  nav { width: 250px; flex-shrink: 0; position: sticky; top: 0; height: 100vh;
+        overflow-y: auto; padding: 28px 20px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 14px; }
+  nav a { display: block; color: var(--text); text-decoration: none; padding: 5px 8px;
+          border-radius: 6px; font-size: 13px; margin-bottom: 2px; }
+  nav a:hover { background: var(--blue-bg); color: var(--accent); }
+  main { padding: 36px 48px 80px; flex: 1; min-width: 0; }
+  h1 { font-size: 27px; font-weight: 600; margin: 0 0 8px; line-height: 1.35; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 20px; font-weight: 600; margin: 44px 0 16px; padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 16px; font-weight: 600; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  code { font-family: "SFMono-Regular", Consolas, monospace; background: var(--surface);
+         padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  pre { background: var(--gray-bg); border: 1px solid var(--border); border-radius: 8px;
+        padding: 16px 18px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 13.5px; }
+  th, td { border: 1px solid var(--border); padding: 9px 11px; text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; }
+  tr:nth-child(even) { background: #fbfbfa; }
+  .rule { background: var(--green-bg); border-left: 3px solid var(--green); padding: 10px 14px;
+          margin: 12px 0; border-radius: 0 6px 6px 0; font-size: 14px; }
+  .tip { background: var(--blue-bg); padding: 12px 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; }
+  .warn { background: var(--amber-bg); padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 13.5px; }
+  ul, ol { padding-left: 22px; } li { margin: 4px 0; }
+  a { color: var(--accent); }
+  @media (max-width: 900px) { nav { display: none; } main { padding: 24px; } }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav>
+  <h3>目录</h3>
+  <a href="#s0">0. 机制 vs 实现</a>
+  <a href="#s1">1. 三条判定规则</a>
+  <a href="#s2">2. core 装什么（三层）</a>
+  <a href="#s3">3. 不该进 core</a>
+  <a href="#s4">4. core 膨胀预警</a>
+  <a href="#s5">5. 同构建为何守边界</a>
+  <a href="#s6">6. 具体示例</a>
+  <a href="#s7">7. 判定速查表</a>
+  <a href="#s8">8. 一句话总结</a>
+</nav>
+<main>
+
+<h1>core 的边界：不是所有基础设施都该进 core</h1>
+<p class="subtitle">core 装的是机制（mechanism），不是所有基础设施。判断标准不是"基础不基础"，而是"插件能否在没有它的情况下被加载和初始化"。</p>
+
+<h2 id="s0">0. 一个关键区分：机制 vs 实现</h2>
+<div class="tip"><b>核心手法：接口在 core，实现可插拔。</b>这样既保证所有插件有一致的协作契约，又不让 core 背上具体实现和第三方库。</div>
+<table>
+<tr><th>类型</th><th>说明</th><th>归属</th></tr>
+<tr><td><b>机制</b></td><td>让插件系统本身运转起来的东西</td><td>core</td></tr>
+<tr><td><b>接口定义</b></td><td>模块间协作的契约</td><td>core</td></tr>
+<tr><td><b>策略 / 实现</b></td><td>具体怎么做一件事</td><td>插件（基础服务层）</td></tr>
+</table>
+<ul>
+<li><b>日志</b>：<code>ILogger</code> 接口 → core；spdlog / 文件输出 / 网络上报实现 → 日志插件</li>
+<li><b>配置</b>：<code>IConfig</code> 接口 → core；JSON / YAML / 环境变量 / 远程配置源 → 配置插件</li>
+<li><b>事件</b>：订阅/发布<b>机制</b> → core；具体事件类型 → 各插件自己定义</li>
+</ul>
+
+<h2 id="s1">1. 三条判定规则</h2>
+<h3>规则 1：加载前置性 —— 插件加载阶段就必须存在吗？</h3>
+<p>插件在 <code>initialize()</code> 之前就要用到的 → 进 core。</p>
+<ul>
+<li>✅ 插件管理器、服务注册表、<code>IPlugin</code> 接口、基础类型：插件还没加载就要先有</li>
+<li>❌ 日志实现、配置解析、网络协议：初始化时才需要，可做基础服务插件</li>
+</ul>
+<h3>规则 2：被依赖广度 —— 被 3 个以上插件依赖吗？</h3>
+<ul>
+<li><b>接口</b>被多方依赖 → 定义放 core</li>
+<li><b>实现</b>被多方依赖 → 做成基础服务插件，通过服务注册表共享</li>
+<li>只有一方用 → 留在那个插件内部</li>
+</ul>
+<h3>规则 3：无业务语义 —— 它是纯机制吗？</h3>
+<ul>
+<li>✅ 插件加载、生命周期调度、事件分发、错误类型：无业务含义</li>
+<li>❌ 用户认证、数据管道、报表：有业务语义，永远不进 core</li>
+</ul>
+<div class="rule"><b>三条都满足 → core；只满足部分 → 基础服务插件；都不满足 → 业务插件。</b></div>
+
+<h2 id="s2">2. core 里具体放什么（三层结构）</h2>
+<h3>第 1 层：类型与契约层（最小、最稳定）</h3>
+<ul>
+<li>导出宏 / 版本常量 —— 所有插件编译都要用，唯一来源</li>
+<li>基础类型（错误类型、结果类型、句柄）—— 接口签名依赖</li>
+<li>核心接口定义（<code>IPlugin</code>、<code>ILogger</code>、<code>IConfig</code>、<code>IEventBus</code>）—— 协作契约</li>
+<li>生命周期枚举 / 状态定义 —— 插件管理器需要</li>
+</ul>
+<h3>第 2 层：运行时机制层（插件系统的引擎）</h3>
+<ul>
+<li>插件管理器（注册、创建、加载顺序）—— 没有它插件无法加载</li>
+<li>服务注册表 —— 插件间解耦通信的中枢</li>
+<li>事件总线机制 —— 异步解耦</li>
+<li>生命周期调度（initialize / shutdown）—— 保证顺序</li>
+<li>当前插件上下文（崩溃定位用）—— 运行时诊断</li>
+</ul>
+<h3>第 3 层：横切基础设施的"最小默认实现"</h3>
+<p>原则：只放"没有它插件连初始化都做不了"的最小实现。</p>
+<ul>
+<li>✅ 日志的最小骨架（不是完整日志系统）：初始化失败时能输出错误</li>
+<li>✅ 错误处理的统一类型：跨插件传递错误需要一致类型</li>
+<li>⚠️ 定时器 / 任务调度：多数插件依赖时，接口进 core，实现可下沉</li>
+<li>❌ 完整日志系统、配置系统、序列化、加密：做基础服务插件</li>
+</ul>
+
+<h2 id="s3">3. 不该进 core 的（明确划线）</h2>
+<table>
+<tr><th>类别</th><th>例子</th><th>去哪</th></tr>
+<tr><td>具体第三方库</td><td>spdlog、OpenSSL、protobuf、fmt</td><td>包在对应插件里</td></tr>
+<tr><td>具体协议/格式实现</td><td>HTTP、MQTT、JSON、Protobuf 编解码</td><td>基础服务 / 通信插件</td></tr>
+<tr><td>可裁剪能力</td><td>不是每个部署都需要的（如报表）</td><td>业务插件</td></tr>
+<tr><td>有业务语义的东西</td><td>认证规则、数据模型、业务流程</td><td>业务插件</td></tr>
+<tr><td>UI 组件</td><td>窗口、控件、主题</td><td>UI 插件</td></tr>
+<tr><td>平台特定实现</td><td>注册表、systemd、路径差异</td><td>平台插件</td></tr>
+</table>
+
+<h2 id="s4">4. core 膨胀的预警信号</h2>
+<ol>
+<li><b>core 链接了第三方库</b>（除标准库外）—— 重依赖必须隔离</li>
+<li><b>core 里出现业务名词</b>（user、order、report）—— 业务语义混进内核</li>
+<li><b>改一个 core 头文件导致所有插件重编译</b> —— 编译防火墙失效</li>
+<li><b>core 代码量超过整个项目的 20%</b> —— 内核变胖</li>
+<li><b>新功能总是"顺手加进 core"</b> —— 没有边界纪律</li>
+</ol>
+<p>一旦出现，及时把可替换部分下沉成基础服务插件。</p>
+
+<h2 id="s5">5. 同构建场景下为什么还要守这个边界</h2>
+<p>你之前明确：插件全自写、同一次构建、同编译器、可用 STL。这些解除了 <b>ABI 约束</b>，但没解除 <b>架构约束</b>：</p>
+<table>
+<tr><th>守边界的理由</th><th>说明</th></tr>
+<tr><td>编译时间</td><td>core 头文件改动影响所有插件；接口稳定 → 改实现不触发全量重编</td></tr>
+<tr><td>可替换性</td><td>接口在 core、实现在插件 → 换日志/换配置不动其他插件</td></tr>
+<tr><td>依赖方向</td><td>core 不依赖任何插件 → 不会出现环形依赖</td></tr>
+<tr><td>可裁剪性</td><td>不需要的能力不编译进产物</td></tr>
+<tr><td>心智模型</td><td>新人看 core 就懂系统骨架</td></tr>
+</table>
+<div class="warn"><b>一句话</b>：同构建让接口可以写得自然（用 STL、用异常），但不等于可以把所有东西塞进 core。</div>
+
+<h2 id="s6">6. 一个具体的边界划分示例</h2>
+<pre><code>core.dll
+├── 导出宏 / 版本 / 错误类型
+├── IPlugin / ILogger / IConfig / IEventBus（接口）
+├── 插件管理器 / 服务注册表 / 事件总线 / 生命周期
+└── 最小日志骨架（保证初始化失败能报错）
+
+基础服务插件
+├── logging（spdlog 实现 ILogger）
+├── config（JSON/YAML 源实现 IConfig）
+└── serialization（JSON/Protobuf 编解码）
+
+通信 / 平台插件
+├── network（HTTP/TCP）· ipc（进程间通信）
+└── platform_win / platform_linux
+
+业务插件
+├── auth / data_pipeline / reporting
+└── ui_core / ui_widgets / ui_views</code></pre>
+<p>注意 core 里<b>没有</b> spdlog、没有 nlohmann/json、没有 asio——它们都在插件里。</p>
+
+<h2 id="s7">7. 判定速查表</h2>
+<table>
+<tr><th>候选内容</th><th>三个问题</th><th>结论</th></tr>
+<tr><td>服务注册表</td><td>加载前必需？多方依赖？无业务？→ 全是</td><td><b>core</b></td></tr>
+<tr><td>日志接口 ILogger</td><td>加载前？多方？无业务？→ 接口是，实现不是</td><td><b>core（接口）</b></td></tr>
+<tr><td>spdlog 实现</td><td>加载前？否；多方？是；无业务？是</td><td><b>基础服务插件</b></td></tr>
+<tr><td>JSON 解析</td><td>加载前？否；多方？是；无业务？是</td><td><b>基础服务插件</b></td></tr>
+<tr><td>定时器接口</td><td>加载前？部分；多方？是；无业务？是</td><td><b>core（接口）+ 插件（实现）</b></td></tr>
+<tr><td>用户认证</td><td>加载前？否；多方？可能；无业务？否</td><td><b>业务插件</b></td></tr>
+<tr><td>OpenSSL</td><td>加载前？否；多方？是；无业务？是，但第三方库</td><td><b>基础服务插件</b></td></tr>
+</table>
+
+<h2 id="s8">8. 一句话总结</h2>
+<div class="rule"><b>core = 插件系统的运行时引擎 + 所有插件共享的契约。<br>基础设施的接口进 core，实现进基础服务插件；业务永远不进 core。</b></div>
+
+<p style="color:var(--muted);font-size:12px;margin-top:40px">本文是插件架构系列的边界篇：架构解决"怎么组织"，划分解决"边界画在哪"，本文解决"core 具体装什么"。</p>
+
+</main>
+</div>
+</body>
+</html>
