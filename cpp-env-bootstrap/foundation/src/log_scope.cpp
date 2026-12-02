@@ -1,6 +1,6 @@
 #include <foundation/log_scope.h>
 
-namespace foundation {
+namespace appfw {
 namespace {
 
 thread_local ILogger* t_current = nullptr;
@@ -24,4 +24,4 @@ ILogger& ScopedLogger::current() {
   return t_current ? *t_current : fallbackLogger();
 }
 
-} // namespace foundation
+} // namespace appfw

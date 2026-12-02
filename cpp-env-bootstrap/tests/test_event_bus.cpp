@@ -1,4 +1,4 @@
-#include <core/event_bus.h>
+#include <foundation/event_bus.h>
 #include <gtest/gtest.h>
 #include <atomic>
 #include <vector>
@@ -6,6 +6,7 @@
 #include <thread>
 #include <mutex>
 #include <chrono>
+#include <memory>
 
 using namespace std::chrono_literals;
 
@@ -30,7 +31,7 @@ struct EventLog {
 // ===== 基本功能 =====
 
 TEST(EventBus, SubscribeAndPublish_FlushDelivers) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   EventLog log;
 
   bus.subscribe("topic.a", [&](const std::string& p) { log.add(p); });
@@ -44,7 +45,7 @@ TEST(EventBus, SubscribeAndPublish_FlushDelivers) {
 }
 
 TEST(EventBus, NoSubscriber_DoesNotCrash) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   // 没人订阅，publish + flush 不该崩
   bus.publish("no_one_listens", "xyz");
   bus.flush();
@@ -56,7 +57,7 @@ TEST(EventBus, NoSubscriber_DoesNotCrash) {
 TEST(EventBus, PublishReturnsBeforeHandlerRuns_MostOfTheTime) {
   // 这个测试有一定概率 flaky，但在正常机器上成立：
   // flush 之前，handler 不保证执行（因为是异步）
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> called{0};
 
   bus.subscribe("t", [&](const std::string&) { called++; });
@@ -70,7 +71,7 @@ TEST(EventBus, PublishReturnsBeforeHandlerRuns_MostOfTheTime) {
 }
 
 TEST(EventBus, FlushGuaranteesAllHandlersDone) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> called{0};
 
   bus.subscribe("t", [&](const std::string&) {
@@ -88,7 +89,7 @@ TEST(EventBus, FlushGuaranteesAllHandlersDone) {
 // ===== 多个 handler 同 topic =====
 
 TEST(EventBus, MultipleHandlersSameTopic_AllCalled) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> a_called{0}, b_called{0}, c_called{0};
 
   bus.subscribe("common", [&](const std::string&) { a_called++; });
@@ -104,7 +105,7 @@ TEST(EventBus, MultipleHandlersSameTopic_AllCalled) {
 }
 
 TEST(EventBus, MultipleEventsDeliveredInPublishOrder_WithinTopic) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   EventLog log;
 
   bus.subscribe("seq", [&](const std::string& p) { log.add(p); });
@@ -124,7 +125,7 @@ TEST(EventBus, MultipleEventsDeliveredInPublishOrder_WithinTopic) {
 // ===== 多 topic 独立 =====
 
 TEST(EventBus, TopicsAreIndependent) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   EventLog a_log, b_log;
 
   bus.subscribe("a", [&](const std::string& p) { a_log.add(p); });
@@ -147,7 +148,7 @@ TEST(EventBus, TopicsAreIndependent) {
 // ===== clear =====
 
 TEST(EventBus, ClearRemovesSubsequentDeliveries) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   EventLog log;
 
   bus.subscribe("t", [&](const std::string& p) { log.add(p); });
@@ -164,7 +165,7 @@ TEST(EventBus, ClearRemovesSubsequentDeliveries) {
 }
 
 TEST(EventBus, ClearOneTopic_DoesNotAffectOthers) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   EventLog a_log, b_log;
 
   bus.subscribe("a", [&](const std::string& p) { a_log.add(p); });
@@ -182,7 +183,7 @@ TEST(EventBus, ClearOneTopic_DoesNotAffectOthers) {
 // ===== handler 异常隔离 =====
 
 TEST(EventBus, HandlerException_DoesNotKillOtherHandlers) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> good_called{0};
 
   bus.subscribe("t", [&](const std::string&) {
@@ -204,7 +205,7 @@ TEST(EventBus, DestructorDrainsPendingEvents) {
   std::atomic<int> called{0};
 
   {
-    core::EventBus bus;
+    appfw::EventBus bus;
     bus.subscribe("t", [&](const std::string&) {
       std::this_thread::sleep_for(5ms);
       called++;
@@ -219,7 +220,7 @@ TEST(EventBus, DestructorDrainsPendingEvents) {
 // ===== 并发 publish =====
 
 TEST(EventBus, ConcurrentPublish_FromManyThreads_AllDelivered) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> delivered{0};
   const int kTopicCount = 4;
   const int kPerTopicPerThread = 25;
@@ -251,7 +252,7 @@ TEST(EventBus, ConcurrentPublish_FromManyThreads_AllDelivered) {
 // ===== handler 内部递归 publish =====
 
 TEST(EventBus, RecursivePublish_FromHandler_Works) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> second_called{0};
 
   bus.subscribe("first", [&](const std::string&) {
@@ -267,6 +268,49 @@ TEST(EventBus, RecursivePublish_FromHandler_Works) {
   EXPECT_EQ(second_called.load(), 1);
 }
 
+// ===== 取消单个订阅 =====
+
+TEST(EventBus, UnsubscribeStopsOnlyThatSubscription) {
+  appfw::EventBus bus;
+  std::atomic<int> a{0}, b{0};
+
+  auto idA = bus.subscribe("t", [&](const std::string&) { a++; });
+  bus.subscribe("t", [&](const std::string&) { b++; });
+
+  bus.publish("t", "1");
+  bus.flush();
+  EXPECT_EQ(a.load(), 1);
+  EXPECT_EQ(b.load(), 1);
+
+  bus.unsubscribe("t", idA);
+  bus.publish("t", "2");
+  bus.flush();
+  EXPECT_EQ(a.load(), 1);   // A 已退订，不再收到
+  EXPECT_EQ(b.load(), 2);   // B 不受影响
+
+  // 退订不存在的 id 无副作用
+  bus.unsubscribe("t", 999999);
+  bus.unsubscribe("no_such_topic", 1);
+  SUCCEED();
+}
+
+// ===== handler 内调用 flush（不能自死锁） =====
+
+TEST(EventBus, FlushInsideHandlerDoesNotDeadlock) {
+  appfw::EventBus bus;
+  std::atomic<int> done{0};
+
+  bus.subscribe("t", [&](const std::string&) {
+    bus.flush();   // 从工作线程（handler 内）调用，等待自己会永久死锁
+    done++;
+  });
+
+  bus.publish("t", "x");
+  bus.flush();     // 若前一行的 flush 自死锁，这里就拿不到 done == 1
+
+  EXPECT_EQ(done.load(), 1);
+}
+
 // ===== 压力测试：并发 publish + flush + 析构交替 =====
 // 跑 20000 轮，每轮多线程并发 publish，主线程反复 flush，然后析构重建 EventBus
 // 用于抓偶发的 race / deadlock / use-after-free
@@ -278,7 +322,7 @@ TEST(EventBus, StressConcurrentPublishFlushRecreate) {
   std::atomic<int> total_delivered{0};
 
   for (int round = 0; round < kRounds; ++round) {
-    core::EventBus bus;
+    appfw::EventBus bus;
     bus.subscribe("t", [&](const std::string&) { total_delivered++; });
 
     std::vector<std::thread> publishers;
@@ -299,6 +343,102 @@ TEST(EventBus, StressConcurrentPublishFlushRecreate) {
     bus.flush();     // 确保 drain
   }
 
-  // 至少收到了一些事件（20000 轮 × 6 线程 × 10 事件 = 1.2M）
-  EXPECT_GT(total_delivered.load(), 1000000);
+  // 每轮 6 线程 × 10 事件 × 20000 轮 = 1,200,000 个事件，必须一个不少。
+  // 用 EXPECT_EQ 精确断言才能真正检测"丢事件"（EXPECT_GT 会放过少量丢失）。
+  EXPECT_EQ(total_delivered.load(), 1200000);
+}
+
+// ===== 并发压力：stable 订阅者精确计数 + 其他 topic 的订阅/churn/clear 同时进行 =====
+// 不变量：stable 订阅者从不退订，clear 只清 churn topic，
+//         因此稳定订阅者收到的数量必须严格等于发布到 stable 的事件总数。
+// 这条断言能同时抓：丢事件、串 topic、subscribe/unsubscribe 的锁竞态。
+TEST(EventBus, Stress_StableSubscriberGetsExactCountWhileOthersChurn) {
+  appfw::EventBus bus;
+  const std::string kStable = "stable";
+  const std::string kChurn = "churn";
+  const int kPubThreads = 4;
+  const int kPerThread = 2000;
+  std::atomic<long long> stable_count{0};
+
+  bus.subscribe(kStable, [&](const std::string&) { stable_count++; });
+
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kPubThreads; ++t) {
+    threads.emplace_back([&] {
+      for (int i = 0; i < kPerThread; ++i) bus.publish(kStable, "x");
+    });
+  }
+  // 2 个线程不停 subscribe/unsubscribe 另一个 topic
+  for (int t = 0; t < 2; ++t) {
+    threads.emplace_back([&] {
+      for (int i = 0; i < 2000; ++i) {
+        auto id = bus.subscribe(kChurn, [](const std::string&) {});
+        bus.unsubscribe(kChurn, id);
+      }
+    });
+  }
+  // 1 个线程不停 clear 另一个 topic
+  threads.emplace_back([&] {
+    for (int i = 0; i < 2000; ++i) {
+      bus.clear(kChurn);
+      std::this_thread::yield();
+    }
+  });
+
+  for (auto& th : threads) th.join();
+  bus.flush();
+
+  EXPECT_EQ(stable_count.load(),
+            static_cast<long long>(kPubThreads) * kPerThread);
+}
+
+// ===== 并发压力：多个线程同时 flush() =====
+// 多个等待者共用一个 done_cv，必须都被 notify_all 唤醒，否则会挂死（ctest 超时）。
+TEST(EventBus, Stress_ConcurrentFlushFromManyThreads) {
+  appfw::EventBus bus;
+  std::atomic<int> got{0};
+  bus.subscribe("t", [&](const std::string&) { got++; });
+
+  const int kPubThreads = 4;
+  const int kPerThread = 1000;
+  std::vector<std::thread> pubs;
+  for (int i = 0; i < kPubThreads; ++i) {
+    pubs.emplace_back([&] {
+      for (int j = 0; j < kPerThread; ++j) bus.publish("t", "x");
+    });
+  }
+  std::vector<std::thread> flushers;
+  for (int i = 0; i < 4; ++i) {
+    flushers.emplace_back([&] {
+      for (int j = 0; j < 500; ++j) bus.flush();
+    });
+  }
+  for (auto& t : pubs) t.join();
+  for (auto& t : flushers) t.join();
+  bus.flush();
+
+  EXPECT_EQ(got.load(), kPubThreads * kPerThread);
+}
+
+// 回归：在 handler（worker 线程）内释放 EventBus 的最后一个引用。
+// 旧实现 ~Impl 会 join 自身 → std::system_error → terminate。
+// 现在 worker 持有 Impl 的 shared_ptr，析构时在自身线程 detach，安全退出。
+TEST(EventBus, DestroyFromWithinHandlerIsSafe) {
+  std::shared_ptr<appfw::EventBus> external =
+      std::make_shared<appfw::EventBus>();      // 唯一所有者
+  appfw::EventBus* raw = external.get();
+  std::atomic<bool> done{false};
+
+  // 注意：handler 只捕获 external 的引用，不捕获 shared_ptr 副本，
+  // 避免 "EventBus -> Impl -> handler -> shared_ptr<EventBus>" 的引用环。
+  raw->subscribe("boom", [&external, &done](const std::string&) {
+    external.reset();   // 在 worker 线程释放最后一个引用 → 在此线程析构 EventBus
+    done = true;
+  });
+  raw->publish("boom", "x");
+
+  // 等待 handler 在 worker 线程里执行完（此后 raw 已悬空，不再使用）
+  while (!done.load()) std::this_thread::yield();
+  // 给已 detach 的 worker 一点时间跑完 run() 并释放 Impl
+  std::this_thread::sleep_for(100ms);
 }

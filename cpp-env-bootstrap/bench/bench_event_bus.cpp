@@ -1,4 +1,4 @@
-#include <core/event_bus.h>
+#include <foundation/event_bus.h>
 #include <benchmark/benchmark.h>
 #include <atomic>
 #include <vector>
@@ -6,7 +6,8 @@
 #include <string>
 #include <mutex>
 
-// ===== 辅助：payload 字符串池，避免每次 publish 动态分配 =====
+// ===== 辅助：构造测试 payload（注意：这里会做一次字符串分配，
+// 属于被测量开销的一部分；如果需要零分配基准请改用预分配的字符串池） =====
 
 static std::string make_payload(int i) {
   return std::string("payload_") + std::to_string(i);
@@ -16,12 +17,15 @@ static std::string make_payload(int i) {
 // 测 EventBus 的队列 + mutex + condition_variable 开销
 
 static void BM_Publish_NoHandler(benchmark::State& state) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   const std::string topic = "t";
 
   int n = 0;
   for (auto _ : state) {
     bus.publish(topic, make_payload(n++));
+    // 必须周期性 drain：publish 只入队不执行，若整轮不 flush，
+    // pending 会随迭代数无界增长 → 长时间跑直接 OOM。
+    if ((n & 1023) == 0) bus.flush();
   }
   bus.flush();
   state.SetItemsProcessed(n);
@@ -32,7 +36,7 @@ BENCHMARK(BM_Publish_NoHandler);
 // 测完整一次"投递 + 等待执行"的平均开销
 
 static void BM_PublishFlushLoop(benchmark::State& state) {
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> called{0};
   bus.subscribe("t", [&](const std::string&) { called++; });
 
@@ -50,7 +54,7 @@ BENCHMARK(BM_PublishFlushLoop);
 static void BM_PublishFlush_MultiHandlers(benchmark::State& state) {
   const int num_handlers = static_cast<int>(state.range(0));
 
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> total_called{0};
   for (int i = 0; i < num_handlers; i++) {
     bus.subscribe("t", [&](const std::string&) { total_called++; });
@@ -75,7 +79,7 @@ BENCHMARK(BM_PublishFlush_MultiHandlers)
 static void BM_PublishFlush_ManyTopics(benchmark::State& state) {
   const int num_topics = static_cast<int>(state.range(0));
 
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> called{0};
   for (int i = 0; i < num_topics; i++) {
     bus.subscribe("t" + std::to_string(i), [&](const std::string&) { called++; });
@@ -102,7 +106,7 @@ static void BM_ConcurrentPublish(benchmark::State& state) {
   const int num_threads = static_cast<int>(state.range(0));
   const int kItersPerThread = 50000;   // 每次迭代每个线程 publish 5w 条
 
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> called{0};
   bus.subscribe("t", [&](const std::string&) { called++; });
 
@@ -115,7 +119,7 @@ static void BM_ConcurrentPublish(benchmark::State& state) {
     for (int t = 0; t < num_threads; t++) {
       producers.emplace_back([&] {
         ready_count++;
-        while (!go.load()) {}
+        while (!go.load()) std::this_thread::yield();
         for (int i = 0; i < kItersPerThread; i++) {
           bus.publish("t", make_payload(i));
         }
@@ -123,7 +127,7 @@ static void BM_ConcurrentPublish(benchmark::State& state) {
     }
 
     // 等所有线程 ready 再一起发射
-    while (ready_count.load() < num_threads) {}
+    while (ready_count.load() < num_threads) std::this_thread::yield();
     go.store(true);
 
     for (auto& th : producers) th.join();
@@ -145,7 +149,7 @@ BENCHMARK(BM_ConcurrentPublish)
 static void BM_PublishFlush_HandlerWithWork(benchmark::State& state) {
   const int work_iters = static_cast<int>(state.range(0));
 
-  core::EventBus bus;
+  appfw::EventBus bus;
   std::atomic<int> called{0};
 
   bus.subscribe("t", [&](const std::string& p) {

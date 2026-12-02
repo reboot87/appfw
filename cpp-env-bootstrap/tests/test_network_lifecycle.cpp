@@ -1,8 +1,8 @@
 #include "test_support/capturing_logger.h"
-#include <core/event_bus.h>
-#include <core/plugin.h>
+#include <foundation/event_bus.h>
+#include <foundation/plugin.h>
 #include <core/plugin_loader.h>
-#include <core/service_registry.h>
+#include <foundation/service_registry.h>
 #include <foundation/config.h>
 #include <gtest/gtest.h>
 #include <filesystem>
@@ -43,10 +43,10 @@ fs::path resolvePluginDir() {
   return exeDir();  // 最后兜底
 }
 
-core::PluginContext makeContext(core::ServiceRegistry& registry,
-                                foundation::ILogger& logger,
-                                foundation::IConfig& config) {
-  return core::PluginContext{registry, logger, config};
+appfw::PluginContext makeContext(appfw::ServiceRegistry& registry,
+                                appfw::ILogger& logger,
+                                appfw::IConfig& config) {
+  return appfw::PluginContext{registry, logger, config};
 }
 
 bool hasEntry(const CapturingLogger& logger,
@@ -69,11 +69,11 @@ protected:
   // 声明为局部变量 —— loader_ 持有它的引用，会活到 TearDownTestSuite，
   // 之后才析构。局部变量会导致悬空引用（虽然目前析构没写日志所以没炸）。
   static CapturingLogger logger_;
-  static std::unique_ptr<core::PluginLoader> loader_;
+  static std::unique_ptr<appfw::PluginLoader> loader_;
   static bool loaded_;
 
   static void SetUpTestSuite() {
-    loader_ = std::make_unique<core::PluginLoader>(logger_);
+    loader_ = std::make_unique<appfw::PluginLoader>(logger_);
 
     auto dir = resolvePluginDir();
     auto results = loader_->loadFromDirectory(dir.string());
@@ -93,24 +93,24 @@ protected:
 };
 
 CapturingLogger NetworkPluginTestSuite::logger_;
-std::unique_ptr<core::PluginLoader> NetworkPluginTestSuite::loader_;
+std::unique_ptr<appfw::PluginLoader> NetworkPluginTestSuite::loader_;
 bool NetworkPluginTestSuite::loaded_ = false;
 
 TEST_F(NetworkPluginTestSuite, LifecycleWithInjectedDependencies) {
-  // 插件 DLL 必须先加载（SetUpTestSuite 里做了）
-  if (!NetworkPluginTestSuite::loaded_) {
-    GTEST_SKIP() << "network_plugin.dll not found — build plugin first";
-  }
+  // 插件 DLL 必须先加载（SetUpTestSuite 里做了）。
+  // 这里用 ASSERT 而不是 GTEST_SKIP：本测试只在 BUILD_PLUGIN_NETWORK=ON 时才会被登记，
+  // 插件加载失败说明构建/路径确实坏了，必须让 CI 红，而不是静默跳过。
+  ASSERT_TRUE(NetworkPluginTestSuite::loaded_)
+    << "network_plugin.dll not found — build/scan path is broken";
 
-  core::ServiceRegistry registry;
-  registry.registerService<core::EventBus>(
-    "core.event_bus", std::make_unique<core::EventBus>());
+  appfw::ServiceRegistry registry;
+  registry.emplaceService<appfw::EventBus>();
 
   CapturingLogger logger;
-  foundation::MapConfig config;
+  appfw::MapConfig config;
   auto ctx = makeContext(registry, logger, config);
 
-  auto plugin = core::PluginRegistry::instance().create("network");
+  auto plugin = appfw::PluginRegistry::instance().create("network");
   ASSERT_NE(plugin, nullptr);
   EXPECT_TRUE(plugin->initialize(ctx));
   EXPECT_EQ(plugin->info().name, "network");
@@ -121,17 +121,16 @@ TEST_F(NetworkPluginTestSuite, LifecycleWithInjectedDependencies) {
 }
 
 TEST_F(NetworkPluginTestSuite, FailsGracefullyWithoutDependency) {
-  if (!NetworkPluginTestSuite::loaded_) {
-    GTEST_SKIP() << "network_plugin.dll not found — build plugin first";
-  }
+  ASSERT_TRUE(NetworkPluginTestSuite::loaded_)
+    << "network_plugin.dll not found — build/scan path is broken";
 
-  core::ServiceRegistry registry;  // 故意不注册 event_bus
+  appfw::ServiceRegistry registry;  // 故意不注册 event_bus
   CapturingLogger logger;
-  foundation::MapConfig config;
+  appfw::MapConfig config;
   auto ctx = makeContext(registry, logger, config);
 
-  auto plugin = core::PluginRegistry::instance().create("network");
+  auto plugin = appfw::PluginRegistry::instance().create("network");
   ASSERT_NE(plugin, nullptr);
   EXPECT_FALSE(plugin->initialize(ctx));  // 应返回 false 而非崩溃
-  EXPECT_TRUE(hasEntry(logger, "ERROR", "core.event_bus not available"));
+  EXPECT_TRUE(hasEntry(logger, "ERROR", "event_bus not available"));
 }

@@ -91,8 +91,8 @@ cmake --build build
 | `cmake/CompilerOptions.cmake` | 统一编译选项 + **CRT 一致性**（Debug 全 /MDd，Release 全 /MD） |
 | `cmake/Sanitizers.cmake` | ASan/UBSan/TSan 开关，独立构建 |
 | `cmake/Plugin.cmake` | `add_core_plugin()` / `add_plugin_test()` 辅助函数 |
-| `foundation/` | **独立基础库**（日志/配置接口 + 默认实现，非插件） |
-| `include/core/` | 公开稳定头文件（application.h / plugin.h / service_registry.h / event_bus.h） |
+| `foundation/` | **统一基础库**：日志/配置接口与默认实现 + 事件总线 + 服务注册表 + 插件 SDK（`IPlugin`/`PluginContext`/`PLUGIN_REGISTER`）+ 通用工具（Result/ScopeGuard/string/path/id/time/assert/format）+ 并发（cancellation_token/thread_pool/task_queue）+ 文件 I/O（atomic_write/大文件行索引）+ JSON + JSON-RPC + WebSocket；插件只依赖这一层 |
+| `include/core/` | 宿主公开头文件（`application.h` / `plugin_loader.h` / `core_api.h`）——只含宿主实现，不含基础设施与插件 SDK |
 | `core/src/` | core 实现 + Composition Root（main） |
 | `plugins/network/` | 示例插件（自注册演示，通过 `PluginContext` 使用注入依赖） |
 | `tests/` | GTest 单元测试 + foundation 测试 + 插件生命周期测试 |
@@ -103,34 +103,44 @@ cmake --build build
 Composition Root（core/src/main.cpp）
   └─ 唯一决定注入哪个 ILogger / IConfig 实现
        ↓
-core.dll（Application / 插件管理器 / 服务注册表 / 事件总线）
+core.dll（宿主实现：Application / PluginLoader / 版本信息）
   └─ 只持有 ILogger& / IConfig&，不创建具体实现
        ↓
 插件层（network / 业务插件）
-  └─ 通过 PluginContext 接收注入依赖
+  └─ 只链接 foundation.dll，通过 PluginContext 接收注入依赖
        ↓
-foundation.dll（ILogger / IConfig 接口 + StdoutLogger / NullLogger / MapConfig）
+foundation.dll（基础设施 + 插件 SDK，统一命名空间 appfw）
+  ├─ 事件总线 EventBus / 服务注册表 ServiceRegistry
+  ├─ ILogger / IConfig 接口 + StdoutLogger / NullLogger / MapConfig
+  ├─ 插件 SDK：IPlugin / PluginContext / PluginRegistry / PLUGIN_REGISTER
+  ├─ 通用工具：Result / ScopeGuard / string / path / id / time / assert / format
+  ├─ 并发：CancellationToken / ThreadPool / TaskQueue
+  ├─ 文件 I/O：atomicWrite / LineIndex（大文件行索引，>100MB 不读全文入内存）
+  └─ 序列化与 IPC：json / JsonRpcDispatcher / IWebSocketServer
+       （第三方 nlohmann / ixwebsocket 仅存在于 foundation 内部，产品不直接引用）
 ```
+
+**分层要点**：`EventBus` / `ServiceRegistry` 是与宿主无关的基础设施，插件 SDK（`IPlugin` 等）是插件契约——它们都放在 `foundation`，这样第三方插件编译时只需链接 `foundation`，不必链接宿主 `core`。`core` 只剩宿主实现（插件加载器、应用装配、版本信息）。全项目统一在 `appfw` 命名空间下。
 
 **日志/配置不是插件，也不是全局函数**：接口在 foundation，实现由 `main()` 在启动时选择并显式注入。core 和插件都只依赖接口，所以开发可用 `StdoutLogger`，测试可注入 `CapturingLogger`，性能模式可换 `NullLogger`，无需修改业务代码。
 
 ```cpp
 // main.cpp：Composition Root
-foundation::MapConfig config;
+appfw::MapConfig config;
 config.loadFromFile("app.conf");
 auto logger = makeLogger(config);              // 唯一决定实现的地方
-return core::runApplication(*logger, config); // 显式注入
+return appfw::runApplication(*logger, config); // 显式注入
 
-// 插件：只使用注入的接口
-bool initialize(const core::PluginContext& ctx) override {
+// 插件：只使用注入的接口（插件只链接 foundation，include 路径都是 <foundation/...>）
+bool initialize(const appfw::PluginContext& ctx) override {
   logger_ = ctx.logger.withContext(info_.name);
   logger_->info("network plugin initializing");
-  auto* bus = ctx.services.acquire<core::EventBus>("core.event_bus");
+  auto* bus = ctx.services.getService<appfw::EventBus>();
   return bus != nullptr;
 }
 ```
 
-`withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `foundation::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
+`withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `appfw::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
 
 ### 2.2 构建产物
 
@@ -138,7 +148,7 @@ bool initialize(const core::PluginContext& ctx) override {
 build/bin/
 ├── app.exe              # 主程序
 ├── core.dll             # 核心库
-├── foundation.dll       # 基础库（日志/配置）
+├── foundation.dll       # 基础库（日志/配置/事件总线/服务注册表/插件 SDK）
 └── plugins/
     └── network_plugin.dll
 ```
@@ -157,8 +167,18 @@ ctest --test-dir build --output-on-failure
 
 已包含的测试：
 - `test_service_registry.cpp`：服务注册/获取/释放
+- `test_event_bus.cpp`：事件总线订阅/发布/flush/生命周期
 - `test_foundation.cpp`：`StdoutLogger` / `NullLogger` / `MapConfig` / `CapturingLogger`，验证实现可替换
+- `test_utils.cpp`：Result / ScopeGuard / string / path / id / time / assert / format
+- `test_concurrency.cpp`：CancellationToken / ThreadPool / TaskQueue
+- `test_io.cpp`：file_utils / LineIndex（含 >100MB 大文件行索引）
+- `test_json.cpp` / `test_json_rpc.cpp`：JSON 封装与 JSON-RPC 分发
+- `test_websocket.cpp` + `smoke_ws.mjs`：WebSocket 接口契约 + Node 客户端端到端冒烟（ping→pong、shutdown→退出 0）
 - `test_network_lifecycle.cpp`：插件通过 `PluginContext` 使用注入日志；依赖缺失时返回 false 而非崩溃
+
+新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
+
+**第三方依赖开关**（顶层 `CMakeLists.txt`）：`APPFW_USE_NLOHMANN`（默认 ON）、`APPFW_USE_IXWEBSOCKET`（默认 ON）、`APPFW_USE_FMT`（默认 OFF）。关闭时对应模块编译为桩（功能不可用但保证可编译），第三方库经 FetchContent 引入、SYSTEM 包含隔离其警告，且**只允许出现在 foundation 内部**。
 
 ### 3.2 Sanitizer 构建（崩溃预防）
 
@@ -192,8 +212,8 @@ ctest --test-dir build-asan --output-on-failure
 
 ### 4.2 脚手架已埋好的钩子
 
-- `main.cpp` 在最前面初始化 `CrashHandler`（当前为占位实现，含版本 + commit hash）
-- `PluginRegistry::setCurrentPlugin()` 记录当前执行插件名 → 崩溃时定位到具体插件
+- `main.cpp` 在最前面初始化 `CrashHandler`（当前为占位实现，仅保存版本 + commit hash，不产生 dump）
+- `PluginRegistry::setCurrentPlugin()` 已记录当前执行插件名（**预埋**：`CrashHandler` 目前尚未读取，接入 crashpad 时写入 minidump）
 - `CompilerOptions.cmake` 让 Release 也保留 PDB → 符号化必需
 - `tools/archive_symbols.py` → CI 自动归档 PDB
 

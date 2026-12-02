@@ -11,10 +11,10 @@
   #define CORE_API __attribute__((visibility("default")))
 #endif
 
-namespace core {
+namespace appfw {
 
 // 版本信息（定义在 application.cpp，值来自 CMake 编译定义）
 CORE_API const char* appVersion();
 CORE_API const char* gitCommitHash();
 
-} // namespace core
+} // namespace appfw

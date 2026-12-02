@@ -5,7 +5,7 @@
 #   显式 dlsym("appfw_plugin_entry") + 调用 → 插件 entry 内部调
 #   PluginRegistry::registerFactory() 完成自注册。
 #
-#   统一入口：所有插件必须 #include <core/plugin_export.h> +
+#   统一入口：所有插件必须 #include <foundation/plugin_export.h> +
 #   PLUGIN_REGISTER(ClassName, "name", "version")。
 #   宏展开为 extern "C" void appfw_plugin_entry()（禁止 name mangling，
 #   所有插件导出同名函数）。
@@ -15,7 +15,7 @@
 
 function(add_core_plugin name)
   add_library(plugin_${name} SHARED ${ARGN})
-  target_link_libraries(plugin_${name} PUBLIC core::core PRIVATE project_options project_sanitizers)
+  target_link_libraries(plugin_${name} PUBLIC foundation::foundation PRIVATE project_options project_sanitizers)
   # SHARED 库在不同平台的输出属性不同：
   #   Windows  → LIBRARY_OUTPUT_DIRECTORY（.dll import lib）+ RUNTIME_OUTPUT_DIRECTORY（.dll）
   #   Linux   → LIBRARY_OUTPUT_DIRECTORY（.so）
@@ -36,8 +36,8 @@ function(add_core_plugin name)
     RUNTIME_OUTPUT_DIRECTORY_RELEASE  "${CMAKE_BINARY_DIR}/bin/plugins"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG    "${CMAKE_BINARY_DIR}/bin/plugins"
   )
-  # 让测试能拿到精确的插件 DLL 所在目录（generator expression 解析后就是绝对路径）
-  set_source_files_properties(${ARGN} PROPERTIES APPFW_PLUGIN_TARGET plugin_${name})
+  # 插件 DLL 的实际输出目录由调用方通过 $<TARGET_FILE_DIR:plugin_${name}>
+  # 获取（见 add_plugin_test），无需在这里额外设置源文件属性。
 endfunction()
 
 # 插件测试辅助：测试 exe 会拿到 -DAPPFW_PLUGIN_DIR="..."

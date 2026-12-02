@@ -7,7 +7,7 @@
 #include <vector>
 
 // 测试用日志实现：验证"不同场景注入不同 logger"。
-class CapturingLogger final : public foundation::ILogger {
+class CapturingLogger final : public appfw::ILogger {
 public:
   struct Entry {
     std::string level;
@@ -28,7 +28,7 @@ public:
   void error(std::string_view msg) override { add("ERROR", msg); }
   void fatal(std::string_view msg) override { add("FATAL", msg); }
 
-  std::shared_ptr<foundation::ILogger> withContext(std::string_view context) override {
+  std::shared_ptr<appfw::ILogger> withContext(std::string_view context) override {
     std::string next = context_.empty()
       ? std::string(context)
       : (context.empty() ? context_ : context_ + "." + std::string(context));

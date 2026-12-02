@@ -34,13 +34,17 @@ add_compile_definitions(
 )
 message(STATUS "Building ${PROJECT_NAME} v${PROJECT_VERSION} (${GIT_COMMIT_HASH})")
 
+# ========== 基础库第三方依赖开关（第三方仅 foundation 内部使用） ==========
+option(APPFW_USE_NLOHMANN "Use nlohmann/json inside foundation (appfw::json)" ON)
+option(APPFW_USE_IXWEBSOCKET "Use ixwebsocket inside foundation (websocket server)" ON)
+option(APPFW_USE_FMT "Use fmt as backend for appfw::format" OFF)
+
 # ========== foundation 基础库（独立层，非插件） ==========
 add_subdirectory(foundation)
 
 # ========== core 库 ==========
 add_library(core SHARED
   core/src/application.cpp
-  core/src/plugin_manager.cpp
   core/src/plugin_loader.cpp
 )
 add_library(core::core ALIAS core)
@@ -59,7 +63,7 @@ target_link_libraries(core
 )
 
 # ========== 插件 ==========
-# 所有插件必须 #include <core/plugin_export.h> + PLUGIN_REGISTER(...)
+# 所有插件必须 #include <foundation/plugin_export.h> + PLUGIN_REGISTER(...)
 # 宏展开为 extern "C" void appfw_plugin_entry() —— 跨 DLL 边界统一锚点，
 # PluginLoader 运行时显式 dlsym + 调用，entry 内部完成自注册。
 # DLL 输出到 bin/plugins/，PluginLoader 扫描加载，不再编译期链接。
@@ -79,6 +83,12 @@ endif()
 # 编译时不链接插件 DLL——全部靠 PluginLoader 运行时扫描 plugins/ 子目录
 add_executable(app core/src/main.cpp)
 target_link_libraries(app PRIVATE core::core)
+# 把插件真实输出目录作为默认 plugin.dir 注入 core（application.cpp 在 core 里编译），
+# 避免 VS 多配置下 app.exe 在 bin/<Config>/ 而插件在 bin/plugins/ 导致相对路径找不到插件。
+if(BUILD_PLUGIN_NETWORK)
+  target_compile_definitions(core PRIVATE
+    APPFW_DEFAULT_PLUGIN_DIR="$<TARGET_FILE_DIR:plugin_network>")
+endif()
 
 # ========== 测试 ==========
 option(BUILD_TESTING "Build the testing tree" ON)

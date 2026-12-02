@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace foundation {
+namespace appfw {
 
 // 日志接口：core 和插件只依赖它，实现由 Composition Root 注入
 class ILogger {
@@ -21,7 +21,7 @@ public:
 };
 
 // 默认实现：保证任何场景都有得用
-class FOUNDATION_API StdoutLogger final : public ILogger {
+class APPFW_API StdoutLogger final : public ILogger {
 public:
   explicit StdoutLogger(std::string context = "");
   void debug(std::string_view msg) override;
@@ -35,7 +35,7 @@ private:
 };
 
 // 空实现：嵌入式/性能模式，零开销
-class FOUNDATION_API NullLogger final : public ILogger {
+class APPFW_API NullLogger final : public ILogger {
 public:
   void debug(std::string_view) override {}
   void info(std::string_view) override {}
@@ -45,4 +45,4 @@ public:
   std::shared_ptr<ILogger> withContext(std::string_view) override;
 };
 
-} // namespace foundation
+} // namespace appfw

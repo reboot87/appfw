@@ -1,12 +1,13 @@
 #pragma once
 
-// foundation 基础库导出宏：独立 DLL，core 和所有插件都链接它
+// foundation 基础库导出宏：独立 DLL，core / 插件 / 测试都链接它。
+// 宏名 APPFW_API / APPFW_BUILDING 与统一顶层命名空间 appfw 对齐。
 #ifdef _WIN32
-  #ifdef FOUNDATION_BUILDING
-    #define FOUNDATION_API __declspec(dllexport)
+  #ifdef APPFW_BUILDING
+    #define APPFW_API __declspec(dllexport)
   #else
-    #define FOUNDATION_API __declspec(dllimport)
+    #define APPFW_API __declspec(dllimport)
   #endif
 #else
-  #define FOUNDATION_API __attribute__((visibility("default")))
+  #define APPFW_API __attribute__((visibility("default")))
 #endif

@@ -1,116 +1,24 @@
 #include <core/application.h>
 #include <core/core_api.h>
-#include <core/plugin.h>
+#include <foundation/plugin.h>
 #include <core/plugin_loader.h>
-#include <core/service_registry.h>
-#include <core/event_bus.h>
+#include <foundation/service_registry.h>
+#include <foundation/event_bus.h>
 #include <foundation/log.h>
 #include <foundation/config.h>
 #include <vector>
 #include <unordered_map>
+#include <algorithm>
 
-namespace core {
+namespace appfw {
 
 const char* appVersion() { return APP_VERSION; }
 const char* gitCommitHash() { return GIT_COMMIT_HASH; }
 
-// ===== EventBus =====
-
-EventBus::Impl::Impl() : worker([this] { run(); }) {}
-
-EventBus::Impl::~Impl() {
-  // 必须同时 notify cv（唤醒 worker）**和** done_cv（唤醒可能在 flush() 等待的线程）。
-  // 只 notify cv 会导致：flush() 正在 done_cv.wait() → worker 因 stop 退出循环
-  //   → 没人再 notify done_cv → flush() 永远不返回 → 死锁。
-  {
-    std::lock_guard<std::mutex> lock(mutex);
-    stop = true;
-  }
-  cv.notify_all();
-  done_cv.notify_all();
-  if (worker.joinable()) worker.join();
-}
-
-void EventBus::Impl::run() {
-  while (true) {
-    std::vector<Event> batch;
-    bool should_stop = false;
-
-    {
-      std::unique_lock<std::mutex> lock(mutex);
-      cv.wait(lock, [&] { return !pending.empty() || stop; });
-
-      // 把队列整体搬出锁外执行 —— handler 可能耗时长、也可能递归 publish
-      batch = std::move(pending);
-      if (!batch.empty()) in_flight++;  // 标记这批开始执行
-
-      if (stop && batch.empty()) {
-        should_stop = true;  // 空队列 + stop → 立刻退出循环
-      }
-    }
-
-    for (auto& e : batch) {
-      // 每次派发也要短暂加锁找 handlers（subscribe/clear 会改 handlers）
-      std::vector<EventBus::Handler> copy;
-      {
-        std::lock_guard<std::mutex> lock(mutex);
-        auto it = handlers.find(e.topic);
-        if (it != handlers.end()) copy = it->second;
-      }
-      for (auto& h : copy) {
-        try { h(e.payload); } catch (...) { /* 吞掉 handler 异常，不让一个坏 handler 杀了总线 */ }
-      }
-    }
-
-    // 这批 handler 全执行完了 → in_flight--，通知可能在等的 flush()
-    // 注意：只有 batch 非空时才 -- —— 条件 ++ / 条件 -- 对称，
-    // 否则 stop && pending 空时 0-- 下溢 size_t → flush 永远等不到
-    if (!batch.empty()) {
-      std::lock_guard<std::mutex> lock(mutex);
-      in_flight--;
-      if (pending.empty() && in_flight == 0) done_cv.notify_all();
-    }
-
-    if (should_stop) break;
-  }
-}
-
-EventBus::EventBus() : impl_(std::make_unique<Impl>()) {}
-
-EventBus::~EventBus() {
-  // 先 drain 完队列再让 Impl 析构（Impl::~Impl 会设 stop + join）
-  flush();
-}
-
-void EventBus::subscribe(const std::string& topic, Handler handler) {
-  std::lock_guard<std::mutex> lock(impl_->mutex);
-  impl_->handlers[topic].push_back(std::move(handler));
-}
-
-void EventBus::publish(const std::string& topic, const std::string& payload) {
-  std::lock_guard<std::mutex> lock(impl_->mutex);
-  impl_->pending.push_back({topic, payload});
-  impl_->cv.notify_one();
-}
-
-void EventBus::flush() {
-  std::unique_lock<std::mutex> lock(impl_->mutex);
-  // 必须同时满足：队列为空 **且** 没有正在执行的 handler
-  // 否则 handler 内部递归 publish 后 pending 又被填满，in_flight > 0
-  impl_->done_cv.wait(lock, [&] {
-    return impl_->pending.empty() && impl_->in_flight == 0;
-  });
-}
-
-void EventBus::clear(const std::string& topic) {
-  std::lock_guard<std::mutex> lock(impl_->mutex);
-  impl_->handlers.erase(topic);
-}
-
 // ---- Application：依赖通过构造注入 ----
 class Application {
 public:
-  Application(foundation::ILogger& logger, foundation::IConfig& config)
+  Application(appfw::ILogger& logger, appfw::IConfig& config)
     : logger_(logger), config_(config), loader_(logger) {}
 
   int run() {
@@ -120,7 +28,14 @@ public:
     registerBuiltinServices(registry);
 
     // ---- 阶段 1：运行时扫描插件目录 ----
+    // 默认目录优先用构建期注入的绝对路径（CMake 的 $<TARGET_FILE_DIR:plugin_network>）。
+    // 否则 VS 多配置生成器会把 app.exe 放到 bin/<Config>/、插件放到 bin/plugins/，
+    // 相对路径 "plugins" 从 cwd 解析会找不到插件。
+#ifdef APPFW_DEFAULT_PLUGIN_DIR
+    std::string plugin_dir = config_.getString("plugin.dir", APPFW_DEFAULT_PLUGIN_DIR);
+#else
     std::string plugin_dir = config_.getString("plugin.dir", "plugins");
+#endif
     auto results = loader_.loadFromDirectory(plugin_dir);
     size_t loaded = 0, failed = 0;
     for (auto& r : results) {
@@ -138,7 +53,19 @@ public:
 
     for (const auto& name : names) {
       PluginRegistry::instance().setCurrentPlugin(name);
-      auto plugin = PluginRegistry::instance().create(name);
+
+      // 隔离插件构造异常：构造函数可能抛 std::exception 或任意类型，
+      // 不能让单个坏插件终止整个应用。
+      std::unique_ptr<IPlugin> plugin;
+      try {
+        plugin = PluginRegistry::instance().create(name);
+      } catch (const std::exception& e) {
+        logger_.error("plugin '" + name + "' construction exception: " + e.what());
+        continue;
+      } catch (...) {
+        logger_.error("plugin '" + name + "' construction threw non-standard exception");
+        continue;
+      }
       if (!plugin) continue;
 
       auto pluginLog = logger_.withContext(name);
@@ -150,15 +77,23 @@ public:
           plugins_.push_back(std::move(plugin));
         } else {
           pluginLog->error("plugin initialize failed");
+          // initialize 可能已订阅事件/注册服务，失败要回滚
+          try { plugin->shutdown(); } catch (...) {}
         }
       } catch (const std::exception& e) {
         pluginLog->error(std::string("plugin initialize exception: ") + e.what());
+        try { plugin->shutdown(); } catch (...) {}
+      } catch (...) {
+        // 插件抛非 std::exception（throw 42 / 自定义类型）也要隔离，
+        // 否则会一路逃出 run() → main 只 catch std::exception → std::terminate。
+        pluginLog->error("plugin initialize threw non-standard exception");
+        try { plugin->shutdown(); } catch (...) {}
       }
     }
     PluginRegistry::instance().setCurrentPlugin("");
 
     // 发一个启动完成事件
-    if (auto* bus = registry.acquire<EventBus>("core.event_bus")) {
+    if (auto* bus = registry.getService<EventBus>()) {
       bus->publish("app.ready", "started");
       bus->flush();
     }
@@ -180,17 +115,17 @@ public:
 
 private:
   void registerBuiltinServices(ServiceRegistry& registry) {
-    registry.registerService<EventBus>("core.event_bus", std::make_unique<EventBus>());
+    registry.emplaceService<EventBus>();
   }
 
-  foundation::ILogger& logger_;
-  foundation::IConfig& config_;
+  appfw::ILogger& logger_;
+  appfw::IConfig& config_;
   PluginLoader loader_;                              // 必须在 plugins_ 之后析构
   std::vector<std::unique_ptr<IPlugin>> plugins_;
 };
 
-int runApplication(foundation::ILogger& logger, foundation::IConfig& config) {
+int runApplication(appfw::ILogger& logger, appfw::IConfig& config) {
   return Application(logger, config).run();
 }
 
-} // namespace core
+} // namespace appfw

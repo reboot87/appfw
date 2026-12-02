@@ -11,7 +11,7 @@ FetchContent_MakeAvailable(benchmark)
 
 add_executable(bench_event_bus bench_event_bus.cpp)
 target_link_libraries(bench_event_bus PRIVATE
-  core::core project_options project_sanitizers
+  foundation::foundation project_options project_sanitizers
   benchmark::benchmark)
 
 # 额外 sanitizer 选项：基准跑的时候关掉 ASan/UBSan 会快很多

@@ -3,7 +3,7 @@
 #include <foundation/log.h>
 #include <string_view>
 
-namespace foundation {
+namespace appfw {
 
 // 作用域 logger：把已注入的 logger 放进当前作用域，
 // 让深层代码用 logInfo() 写日志，而不必每一层函数都传 ILogger&。
@@ -12,7 +12,7 @@ namespace foundation {
 // - 实例由 Composition Root 显式创建并传入（DI 仍然存在）
 // - 作用域用 RAII 管理，离开作用域自动恢复
 // - 未设置作用域时回退到 NullLogger，不会崩
-class FOUNDATION_API ScopedLogger final {
+class APPFW_API ScopedLogger final {
 public:
   explicit ScopedLogger(ILogger& logger);
   ~ScopedLogger();
@@ -33,4 +33,4 @@ inline void logWarn(std::string_view msg)  { ScopedLogger::current().warn(msg); 
 inline void logError(std::string_view msg) { ScopedLogger::current().error(msg); }
 inline void logFatal(std::string_view msg) { ScopedLogger::current().fatal(msg); }
 
-} // namespace foundation
+} // namespace appfw

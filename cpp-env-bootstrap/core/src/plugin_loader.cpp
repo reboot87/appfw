@@ -1,5 +1,5 @@
 #include <core/plugin_loader.h>
-#include <core/plugin.h>
+#include <foundation/plugin.h>
 #include <filesystem>
 #include <cstring>
 
@@ -15,7 +15,7 @@
   #endif
 #endif
 
-namespace core {
+namespace appfw {
 
 namespace fs = std::filesystem;
 
@@ -75,7 +75,10 @@ static void* platform_load(const std::string& path, std::string& err_out) {
   // POSIX: dlopen(RTLD_NOW) 立即解析所有符号，加载失败立刻报错
   void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!handle) {
-    err_out = dlerror();
+    // dlerror() 在"自上次调用以来无错误"时会返回 nullptr，
+    // 直接赋给 std::string 会构造空指针 → UB。这里兜底。
+    const char* e = dlerror();
+    err_out = e ? e : "dlopen failed (no error message)";
   }
   return handle;
 #endif
@@ -92,7 +95,7 @@ static void platform_unload(void* handle) {
 
 // ========== PluginLoader ==========
 
-PluginLoader::PluginLoader(foundation::ILogger& logger) : logger_(logger) {}
+PluginLoader::PluginLoader(appfw::ILogger& logger) : logger_(logger) {}
 
 PluginLoader::~PluginLoader() {
   // ======== 关键析构顺序 ========
@@ -136,7 +139,10 @@ std::vector<LoadResult> PluginLoader::loadFromDirectory(const std::string& direc
   // 排序后遍历——保证加载顺序稳定（对插件间依赖有意义）
   std::vector<fs::path> candidates;
   for (auto& entry : fs::directory_iterator(directory, ec)) {
-    if (entry.is_regular_file()) {
+    // 用带 error_code 的重载：某个条目不可访问时跳过，而不是抛异常
+    // 让整轮插件扫描失败。
+    std::error_code entry_ec;
+    if (entry.is_regular_file(entry_ec)) {
       candidates.push_back(entry.path());
     }
   }
@@ -170,34 +176,16 @@ LoadResult PluginLoader::loadOne(const std::string& dll_path) {
     return result;
   }
 
-  // LoadLibrary 成功 → 存入句柄（防止被 OS 回收）
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    handles_.push_back(handle);
-    paths_.push_back(dll_path);
-  }
-
   // ===== 全局串行化：clearModified → entry → consumeModified =====
-  // 必须原子执行，否则多个 loader 并发 loadOne 会互相干扰 last_modified
-  //
-  // 必须用 RAII guard 保证 consumeModified 无论如何都执行：
-  //   ❌ entry 抛非 std::exception（throw 42 / SEH），catch(...) 被吞，
-  //      但 consumeModified 仍执行 → 记录正确 ✓
-  //   ❌ entry 抛非 std::exception 我们忘记 catch → 直接跳到 loadOne 外面 →
-  //      consumeModified 永远不执行 → my_plugins_ 漏记 → 析构不 removeFactories
-  //      → FreeLibrary → 悬空 factory → SIGSEGV
-  //   ✅ RAII guard 析构时无条件 consumeModified，且析构顺序先于任何可能的
-  //      进程退出 static 变量析构 → PluginRegistry 还活着
+  // 必须原子执行，否则多个 loader 并发 loadOne 会互相干扰 last_modified。
+  // consumeModified 必须无条件执行（哪怕 entry 抛非 std::exception），
+  // 否则 my_plugins_ 漏记 → 析构不 removeFactories → FreeLibrary 后悬空
+  // factory → SIGSEGV。这里用「块作用域 + 直接在块内 consume」保证。
   std::vector<std::string> registered_names;
   bool entry_failed = false;
   {
     std::lock_guard<std::mutex> serial(g_load_serialize);
 
-    // 不用 RAII guard 了 — 刚才发现一个致命 bug：
-    //   registered_names = std::move(guard.names) 在 guard 析构前执行
-    //   guard.names 此时还是空的 → registered_names 永远空 → my_plugins_ push 永远不执行
-    //   → PluginLoader 析构 removeFactories 不被调 → FreeLibrary 后 Registry 析构 factory lambda → SIGSEGV
-    // 修法：直接在块内 consumeModified，清晰无误。
     PluginRegistry::instance().clearModified();
 
     using EntryFn = void(*)();
@@ -228,21 +216,37 @@ LoadResult PluginLoader::loadOne(const std::string& dll_path) {
     registered_names = PluginRegistry::instance().consumeModified();
   }
 
-  // 块外：此时 registered_names 已经有正确数据（不管 entry 是否抛异常）
-  if (!registered_names.empty()) {
+  result.plugin_names = registered_names;
+
+  // 加载失败：entry 不存在 / 抛异常 / 一个都没注册。
+  // 必须把「已经注册了一半」的 factory 也删掉，再卸载 DLL：
+  //   1) 否则 application 仍会从 names() 里拿到这个"失败"插件并初始化它
+  //   2) 若不删就 FreeLibrary → factory lambda 指向已卸载内存 → SIGSEGV
+  if (entry_failed || registered_names.empty()) {
+    if (!registered_names.empty()) {
+      PluginRegistry::instance().removeFactories(registered_names);
+    }
+    platform_unload(handle);
+    result.success = false;
+    if (result.error.empty()) {
+      result.error = entry_failed ? "plugin entry failed" : "plugin registered nothing";
+    }
+    logger_.warn("plugin entry failed or registered nothing: " + result.dll_name);
+    return result;
+  }
+
+  // 加载成功：此时才登记句柄与插件名。句柄登记必须晚于 entry 成功，
+  // 保证失败路径不会在 handles_/my_plugins_ 里留下不对齐的空洞。
+  result.success = true;
+  {
     std::lock_guard<std::mutex> lock(mutex_);
+    handles_.push_back(handle);
+    paths_.push_back(dll_path);
     my_plugins_.push_back(registered_names);
   }
 
-  result.plugin_names = registered_names;  // 不是 move，因为还要用 registered_names
-  result.success = !entry_failed && !result.plugin_names.empty();
-
-  if (result.success) {
-    logger_.info("plugin loaded: " + result.dll_name
-                 + " (" + std::to_string(result.plugin_names.size()) + " plugin(s))");
-  } else {
-    logger_.warn("plugin entry failed or registered nothing: " + result.dll_name);
-  }
+  logger_.info("plugin loaded: " + result.dll_name
+               + " (" + std::to_string(result.plugin_names.size()) + " plugin(s))");
   return result;
 }
 
@@ -251,4 +255,4 @@ std::vector<std::string> PluginLoader::loadedPaths() const {
   return paths_;
 }
 
-} // namespace core
+} // namespace appfw

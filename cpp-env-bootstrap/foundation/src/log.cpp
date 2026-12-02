@@ -6,7 +6,7 @@
 #include <windows.h>
 #endif
 
-namespace foundation {
+namespace appfw {
 namespace {
 
 std::mutex g_out_mutex;   // 仅保护 std::cout 串行化，不是日志状态
@@ -21,16 +21,31 @@ const char* tagOf(int level) {
   return "?";
 }
 
+#ifdef _WIN32
+// 把 UTF-8 字符串转成宽字符再交给 OutputDebugStringW，避免中文在调试器里乱码。
+static std::wstring utf8ToWide(const std::string& s) {
+  if (s.empty()) return {};
+  int len = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                static_cast<int>(s.size()), nullptr, 0);
+  if (len <= 0) return {};
+  std::wstring w(static_cast<size_t>(len), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                      static_cast<int>(s.size()), &w[0], len);
+  return w;
+}
+#endif
+
 void emit(const std::string& context, int level, std::string_view msg) {
   std::lock_guard<std::mutex> lock(g_out_mutex);
-  std::string out = "[" + std::string(tagOf(level)) + "] ";
-  if (!context.empty()) out += "[" + context + "] ";
-  out += std::string(msg);
+  std::string line = "[" + std::string(tagOf(level)) + "] ";
+  if (!context.empty()) line += "[" + context + "] ";
+  line += std::string(msg);
 #ifdef _WIN32
-  out += "\n";
-  OutputDebugStringA(out.c_str());
+  // 注意：不要把换行追加进 line —— 否则下面 std::cout << line << "\n"
+  // 会在 Windows 上每行多出一个空行。调试器输出单独拼一份带换行、宽字符的。
+  OutputDebugStringW(utf8ToWide(line + "\n").c_str());
 #endif
-  std::cout << out << "\n";
+  std::cout << line << "\n";
 }
 
 } // namespace
@@ -56,4 +71,4 @@ std::shared_ptr<ILogger> NullLogger::withContext(std::string_view) {
   return std::make_shared<NullLogger>();
 }
 
-} // namespace foundation
+} // namespace appfw

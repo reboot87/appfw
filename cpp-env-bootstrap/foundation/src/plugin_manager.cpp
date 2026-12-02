@@ -1,9 +1,9 @@
-#include <core/plugin.h>
+#include <foundation/plugin.h>
 #include <mutex>
 #include <algorithm>
 #include <unordered_map>
 
-namespace core {
+namespace appfw {
 
 struct PluginRegistry::Impl {
   std::unordered_map<std::string, PluginFactory> factories;
@@ -67,17 +67,34 @@ std::string PluginRegistry::currentPlugin() const {
 }
 
 void PluginRegistry::removeFactories(const std::vector<std::string>& names) {
-  std::lock_guard<std::mutex> lock(impl_->mutex);
-  for (const auto& n : names) {
-    impl_->factories.erase(n);   // 析构该插件的 std::function
-    impl_->versions.erase(n);
+  // 把要销毁的 std::function 先 move 到 graveyard，出锁后再析构。
+  // 若持锁析构，捕获对象的析构函数一旦重入注册表（注册/查询）就会死锁。
+  std::vector<PluginFactory> graveyard;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& n : names) {
+      auto it = impl_->factories.find(n);
+      if (it != impl_->factories.end()) {
+        graveyard.push_back(std::move(it->second));
+        impl_->factories.erase(it);
+      }
+      impl_->versions.erase(n);
+    }
   }
+  // graveyard 在此析构（不持锁）
 }
 
 void PluginRegistry::clearAllFactories() {
-  std::lock_guard<std::mutex> lock(impl_->mutex);
-  impl_->factories.clear();
-  impl_->versions.clear();
+  std::vector<PluginFactory> graveyard;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    graveyard.reserve(impl_->factories.size());
+    for (auto& kv : impl_->factories) graveyard.push_back(std::move(kv.second));
+    impl_->factories.clear();
+    impl_->versions.clear();
+    impl_->last_modified.clear();   // 防止清空后 consumeModified 返回陈旧名字
+  }
+  // graveyard 在此析构（不持锁）
 }
 
 void PluginRegistry::clearModified() {
@@ -99,4 +116,4 @@ std::vector<std::string> PluginRegistry::consumeModified() {
 
 PluginRegistry::~PluginRegistry() = default;
 
-} // namespace core
+} // namespace appfw

@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace foundation {
+namespace appfw {
 
 // 配置接口：实现由 Composition Root 注入
 class IConfig {
@@ -16,10 +16,16 @@ public:
 };
 
 // 默认实现：内存 map（测试/默认场景）
-class FOUNDATION_API MapConfig final : public IConfig {
+class APPFW_API MapConfig final : public IConfig {
 public:
   MapConfig();
   ~MapConfig();
+  // 用户声明了析构函数会抑制隐式移动；这里显式恢复（底层是 unique_ptr，可移动）。
+  // 拷贝仍禁止：配置对象语义上是唯一所有权。
+  MapConfig(const MapConfig&) = delete;
+  MapConfig& operator=(const MapConfig&) = delete;
+  MapConfig(MapConfig&&) = default;
+  MapConfig& operator=(MapConfig&&) = default;
   std::string getString(std::string_view key, std::string_view def = "") override;
   int getInt(std::string_view key, int def = 0) override;
   bool getBool(std::string_view key, bool def = false) override;
@@ -31,4 +37,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace foundation
+} // namespace appfw

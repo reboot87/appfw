@@ -3,9 +3,9 @@
 #include <foundation/config.h>
 #include <foundation/log.h>
 
-namespace core {
+namespace appfw {
 
 // 应用入口：依赖由 Composition Root 显式注入。
-CORE_API int runApplication(foundation::ILogger& logger, foundation::IConfig& config);
+CORE_API int runApplication(appfw::ILogger& logger, appfw::IConfig& config);
 
-} // namespace core
+} // namespace appfw

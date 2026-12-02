@@ -1,6 +1,6 @@
 #pragma once
-#include <core/core_api.h>
-#include <core/service_registry.h>
+#include <foundation/foundation_api.h>
+#include <foundation/service_registry.h>
 #include <foundation/log.h>
 #include <foundation/config.h>
 #include <string>
@@ -8,7 +8,7 @@
 #include <memory>
 #include <functional>
 
-namespace core {
+namespace appfw {
 
 struct PluginInfo {
   std::string name;
@@ -19,11 +19,11 @@ struct PluginInfo {
 // 插件上下文：注入的依赖都在这里，显式传递，不查找
 struct PluginContext {
   ServiceRegistry& services;
-  foundation::ILogger& logger;
-  foundation::IConfig& config;
+  ILogger& logger;
+  IConfig& config;
 };
 
-class CORE_API IPlugin {
+class APPFW_API IPlugin {
 public:
   virtual ~IPlugin() = default;
   virtual const PluginInfo& info() const = 0;
@@ -34,7 +34,7 @@ public:
 using PluginFactory = std::function<std::unique_ptr<IPlugin>()>;
 
 // 全局插件注册表（单例）
-class CORE_API PluginRegistry {
+class APPFW_API PluginRegistry {
 public:
   static PluginRegistry& instance();
   ~PluginRegistry();   // 显式声明，.cpp 里定义（Impl 是不完整类型，必须在 .cpp 里析构）
@@ -71,4 +71,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace core
+} // namespace appfw

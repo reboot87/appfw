@@ -6,7 +6,7 @@
 #include <memory>
 #include <mutex>
 
-namespace core {
+namespace appfw {
 
 // 插件加载器：运行时扫描目录 + LoadLibrary/dlopen + 显式调用入口函数
 //
@@ -34,7 +34,7 @@ struct LoadResult {
 
 class CORE_API PluginLoader {
 public:
-  explicit PluginLoader(foundation::ILogger& logger);
+  explicit PluginLoader(appfw::ILogger& logger);
   ~PluginLoader();
 
   std::vector<LoadResult> loadFromDirectory(const std::string& directory);
@@ -42,12 +42,13 @@ public:
   std::vector<std::string> loadedPaths() const;
 
 private:
-  foundation::ILogger& logger_;
+  appfw::ILogger& logger_;
 
-  std::vector<void*> handles_;                 // DLL 句柄（跨平台 void*）
-  std::vector<std::string> paths_;             // DLL 路径（与 handles_ 对齐）
-  std::vector<std::vector<std::string>> my_plugins_;  // 每个 DLL 注册的插件名（与 handles_ 对齐）
+  std::vector<void*> handles_;                 // 已成功加载的 DLL 句柄（跨平台 void*）
+  std::vector<std::string> paths_;             // DLL 路径（与 handles_ 一一对齐）
+  std::vector<std::vector<std::string>> my_plugins_;  // 每个 DLL 注册的插件名（与 handles_ 一一对齐）
+  // 三个数组只在"entry 成功"后同时 push，失败路径不入表，保证索引对齐。
   mutable std::mutex mutex_;
 };
 
-} // namespace core
+} // namespace appfw
