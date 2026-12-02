@@ -11,6 +11,7 @@ struct MapConfig::Impl {
 };
 
 MapConfig::MapConfig() : impl_(std::make_unique<Impl>()) {}
+MapConfig::~MapConfig() = default;
 
 std::string MapConfig::getString(std::string_view key, std::string_view def) {
   std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -34,7 +35,7 @@ void MapConfig::set(std::string_view key, std::string_view value) {
 }
 
 bool MapConfig::loadFromFile(std::string_view path) {
-  std::ifstream file(std::string(path));
+  std::ifstream file{std::string(path)};
   if (!file.is_open()) return false;
   std::string line;
   while (std::getline(file, line)) {

@@ -1,11 +1,10 @@
 #include <core/plugin.h>
 #include <core/event_bus.h>
+#include <core/plugin_export.h>
 #include <foundation/log.h>
 #include <foundation/log_scope.h>
 #include <memory>
 #include <string>
-
-// 示例插件：演示自注册 + 通过 PluginContext 接收注入依赖。
 // 边界处仍然显式注入；内部辅助函数通过作用域 logger 写日志，不再层层传参。
 class NetworkPlugin final : public core::IPlugin {
 public:
@@ -57,4 +56,5 @@ private:
   std::shared_ptr<foundation::ILogger> logger_;
 };
 
-CORE_REGISTER_PLUGIN(NetworkPlugin, "network", "1.0.0")
+// 自动生成插件入口 appfw_plugin_entry，LoadLibrary 后被显式调用 → 注册工厂
+PLUGIN_REGISTER(NetworkPlugin, "network", "1.0.0")

@@ -33,15 +33,37 @@ public:
 
 using PluginFactory = std::function<std::unique_ptr<IPlugin>()>;
 
-// 全局插件注册表（单例，静态自注册机制使用）
+// 全局插件注册表（单例）
 class CORE_API PluginRegistry {
 public:
   static PluginRegistry& instance();
+  ~PluginRegistry();   // 显式声明，.cpp 里定义（Impl 是不完整类型，必须在 .cpp 里析构）
   void registerFactory(const std::string& name, const std::string& version, PluginFactory factory);
   std::unique_ptr<IPlugin> create(const std::string& name) const;
   std::vector<std::string> names() const;
-  void setCurrentPlugin(const std::string& name);   // 供崩溃定位使用
+  void setCurrentPlugin(const std::string& name);
   std::string currentPlugin() const;
+
+  // 从注册表中删除指定插件名（卸载 DLL 前必须先调，析构 std::function
+  // 须在 DLL 还在内存时完成——否则 SIGSEGV，已验证的根因）。
+  void removeFactories(const std::vector<std::string>& names);
+
+  // 清空全部（不推荐，仅用于进程退出阶段或测试）
+  void clearAllFactories();
+
+  // ===== 给 PluginLoader 用的 modify-tracking =====
+  //
+  // 问题背景：之前用 std::set_difference(before, after) 找 entry 期间
+  // 新注册的 key。但如果 entry 覆盖了已有的同名插件（另一个 DLL 注册的），
+  // set_difference 不会把这个 key 算进去（before 和 after 里都有）→
+  // PluginLoader 的 my_plugins_ 漏记 → 析构时不 removeFactories →
+  // FreeLibrary 后 Registry 里留下悬空 factory → SIGSEGV。
+  //
+  // 修法：registerFactory 每次都记录被修改（新增或覆盖）的 key，
+  // loadOne 在 entry 调用前 clearModified()，调用后 consumeModified()
+  // → 拿到完整 key 列表，包括被覆盖的。
+  void clearModified();
+  std::vector<std::string> consumeModified();
 
 private:
   PluginRegistry();
@@ -50,16 +72,3 @@ private:
 };
 
 } // namespace core
-
-// 静态自注册宏：插件 .cpp 里一行完成注册
-// 利用同一构建、同一编译器的特性
-#define CORE_REGISTER_PLUGIN(ClassName, Name, Version)                       \
-  namespace {                                                                \
-  const bool ClassName##_registered = [] {                                   \
-    core::PluginRegistry::instance().registerFactory(                        \
-      Name, Version, []() -> std::unique_ptr<core::IPlugin> {                 \
-        return std::make_unique<ClassName>();                                 \
-      });                                                                    \
-    return true;                                                              \
-  }();                                                                        \
-  }

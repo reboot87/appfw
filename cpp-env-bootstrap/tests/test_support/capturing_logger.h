@@ -18,6 +18,10 @@ public:
   CapturingLogger()
     : entries_(std::make_shared<std::vector<Entry>>()) {}
 
+  // 内部构造 withContext 子 logger 用 —— make_shared 需要 public
+  CapturingLogger(std::shared_ptr<std::vector<Entry>> entries, std::string context)
+    : entries_(std::move(entries)), context_(std::move(context)) {}
+
   void debug(std::string_view msg) override { add("DEBUG", msg); }
   void info(std::string_view msg) override { add("INFO", msg); }
   void warn(std::string_view msg) override { add("WARN", msg); }
@@ -34,9 +38,6 @@ public:
   const std::vector<Entry>& entries() const { return *entries_; }
 
 private:
-  CapturingLogger(std::shared_ptr<std::vector<Entry>> entries, std::string context)
-    : entries_(std::move(entries)), context_(std::move(context)) {}
-
   void add(std::string level, std::string_view msg) {
     entries_->push_back(Entry{std::move(level), context_, std::string(msg)});
   }

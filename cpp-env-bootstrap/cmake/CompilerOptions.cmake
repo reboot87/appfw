@@ -2,7 +2,7 @@
 # 保证 ABI 一致（尤其 CRT）、警告标准统一
 
 add_library(project_options INTERFACE)
-target_compile_features(project_options INTERFACE cxx_std_20)
+target_compile_features(project_options INTERFACE cxx_std_17)
 
 if(MSVC)
   target_compile_options(project_options INTERFACE

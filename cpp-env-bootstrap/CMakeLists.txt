@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(CppBootstrap VERSION 0.1.0 LANGUAGES CXX)
 
 # ========== 全局 C++ 标准 ==========
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -41,6 +41,7 @@ add_subdirectory(foundation)
 add_library(core SHARED
   core/src/application.cpp
   core/src/plugin_manager.cpp
+  core/src/plugin_loader.cpp
 )
 add_library(core::core ALIAS core)
 target_include_directories(core
@@ -51,21 +52,43 @@ target_include_directories(core
     ${CMAKE_CURRENT_SOURCE_DIR}/core/internal
 )
 target_compile_definitions(core PRIVATE CORE_BUILDING)
-target_link_libraries(core PUBLIC project_options foundation::foundation)
+target_link_libraries(core
+  PUBLIC project_options foundation::foundation
+  PRIVATE
+    $<$<PLATFORM_ID:Linux>:-ldl>   # POSIX dlopen
+)
 
-# ========== 插件（用选项控制） ==========
+# ========== 插件 ==========
+# 所有插件必须 #include <core/plugin_export.h> + PLUGIN_REGISTER(...)
+# 宏展开为 extern "C" void appfw_plugin_entry() —— 跨 DLL 边界统一锚点，
+# PluginLoader 运行时显式 dlsym + 调用，entry 内部完成自注册。
+# DLL 输出到 bin/plugins/，PluginLoader 扫描加载，不再编译期链接。
+
 option(BUILD_PLUGIN_NETWORK "Build the network demo plugin" ON)
 if(BUILD_PLUGIN_NETWORK)
   add_subdirectory(plugins/network)
 endif()
 
+# 后续新增插件在此追加，例如：
+# option(BUILD_PLUGIN_UI "Build the ui plugin" OFF)
+# if(BUILD_PLUGIN_UI)
+#   add_subdirectory(plugins/ui)
+# endif()
+
 # ========== 可执行文件 ==========
+# 编译时不链接插件 DLL——全部靠 PluginLoader 运行时扫描 plugins/ 子目录
 add_executable(app core/src/main.cpp)
 target_link_libraries(app PRIVATE core::core)
 
 # ========== 测试 ==========
 option(BUILD_TESTING "Build the testing tree" ON)
+option(BUILD_BENCHMARK "Build benchmark executables" OFF)
+
 if(BUILD_TESTING)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+if(BUILD_BENCHMARK)
+  add_subdirectory(bench)
 endif()

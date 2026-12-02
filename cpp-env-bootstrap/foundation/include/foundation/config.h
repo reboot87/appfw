@@ -18,6 +18,8 @@ public:
 // 默认实现：内存 map（测试/默认场景）
 class FOUNDATION_API MapConfig final : public IConfig {
 public:
+  MapConfig();
+  ~MapConfig();
   std::string getString(std::string_view key, std::string_view def = "") override;
   int getInt(std::string_view key, int def = 0) override;
   bool getBool(std::string_view key, bool def = false) override;
