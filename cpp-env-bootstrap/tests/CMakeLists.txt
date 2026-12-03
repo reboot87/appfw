@@ -69,6 +69,16 @@ target_link_libraries(test_ttl_cache PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_ttl_cache)
 
+add_executable(test_rpc_transport test_rpc_transport.cpp)
+target_link_libraries(test_rpc_transport PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_rpc_transport)
+
+add_executable(test_rpc_bus_bridge test_rpc_bus_bridge.cpp)
+target_link_libraries(test_rpc_bus_bridge PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_rpc_bus_bridge)
+
 add_executable(test_ai test_ai.cpp)
 target_link_libraries(test_ai PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)

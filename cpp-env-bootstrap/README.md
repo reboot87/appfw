@@ -179,7 +179,7 @@ ctest --test-dir build --output-on-failure
 
 已包含的测试：
 - `test_service_registry.cpp`：服务注册/获取/释放
-- `test_event_bus.cpp`：事件总线订阅/发布/flush/生命周期
+- `test_event_bus.cpp`：事件总线订阅/发布/flush/生命周期，含 `subscribeAll` 通配订阅（回调同时拿到 topic 与 payload）、与精确订阅共存、`clear(topic)` 不影响通配
 - `test_foundation.cpp`：`StdoutLogger` / `NullLogger` / `MapConfig` / `CapturingLogger`，验证实现可替换
 - `test_utils.cpp`：Result / ScopeGuard / string / path / id / time / assert / format
 - `test_concurrency.cpp`：CancellationToken / ThreadPool / TaskQueue
@@ -199,6 +199,8 @@ ctest --test-dir build --output-on-failure
 - `test_sqlite_database.cpp`：ISqliteDatabase 连接/DDL/带参执行、int/double/text/blob/null 五类存储读写、错误处理；SqlQuery 构造器拼装与数据库往返；KV 共享同一连接（SQLite 关闭时走桩分支）
 - `test_migration.cpp`：版本化迁移应用、幂等重跑、乱序输入按版本排序、失败回滚并停止、多语句 upSql（SQLite 关闭时走桩分支）
 - `test_ttl_cache.cpp`：TTL-LRU 命中/过期/容量淘汰/访问顺序刷新/单条 TTL 覆盖/并发（纯标准库，无 SQLite 也运行）
+- `test_rpc_transport.cpp`：跨进程 RPC 传输（Windows 命名管道 / POSIX Unix 套接字），NDJSON 帧、`call`/`notify` 往返、`broadcastNotification` 多客户端送达、全双工；`rpcEndpoint` 地址解析。nlohmann 关闭时验证工厂返回 disabled（桩分支）
+- `test_rpc_bus_bridge.cpp`：`RpcBusBridge` 把 EventBus 与 RPC 连接桥接——对端 `bus.publish`→本地订阅、本地 publish→对端 `bus.event` 广播、多客户端、与普通 RPC 共存；`EventBus::subscribeAll` 通配订阅支撑转发
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 

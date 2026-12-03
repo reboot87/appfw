@@ -25,6 +25,9 @@ namespace appfw {
 class APPFW_API EventBus {
 public:
   using Handler = std::function<void(const std::string& payload)>;
+  // 通配订阅：收到任意 topic 的事件，回调同时拿到 topic 与 payload。
+  // 用于跨进程桥接（需要知道原始 topic 才能转发）等场景。
+  using WildcardHandler = std::function<void(const std::string& topic, const std::string& payload)>;
   using SubscriptionId = std::uint64_t;
 
   EventBus();
@@ -39,7 +42,12 @@ public:
   // 一旦插件先于 EventBus 卸载，析构/调用就会跳进已卸载内存。
   SubscriptionId subscribe(const std::string& topic, Handler handler);
 
+  // 订阅所有 topic（通配），返回 id；用 unsubscribe("*", id) 取消。
+  // 通配 handler 与精确 topic handler 独立：clear(topic) 不影响通配订阅。
+  SubscriptionId subscribeAll(WildcardHandler handler);
+
   // 取消由 subscribe 返回的单个订阅；id 不存在时无操作，线程安全。
+  // topic 为 "*" 时取消由 subscribeAll 返回的通配订阅。
   void unsubscribe(const std::string& topic, SubscriptionId id);
 
   // 异步投递：立即返回，handler 在 EventBus 工作线程执行
@@ -63,7 +71,12 @@ private:
       SubscriptionId id;
       Handler handler;
     };
+    struct WildcardEntry {
+      SubscriptionId id;
+      WildcardHandler handler;
+    };
     std::unordered_map<std::string, std::vector<Entry>> handlers;
+    std::vector<WildcardEntry> wildcards;  // subscribeAll 订阅，不受 clear(topic) 影响
     SubscriptionId next_id = 1;          // 受 mutex 保护
     std::vector<Event> pending;
     size_t in_flight = 0;                // 正在执行 handler 的批次计数

@@ -38,6 +38,7 @@ void EventBus::Impl::run() {
     for (auto& e : batch) {
       // 每次派发也要短暂加锁找 handlers（subscribe/unsubscribe/clear 会改 handlers）
       std::vector<EventBus::Handler> copy;
+      std::vector<EventBus::WildcardHandler> wild;
       {
         std::lock_guard<std::mutex> lock(mutex);
         auto it = handlers.find(e.topic);
@@ -45,9 +46,14 @@ void EventBus::Impl::run() {
           copy.reserve(it->second.size());
           for (const auto& entry : it->second) copy.push_back(entry.handler);
         }
+        wild.reserve(wildcards.size());
+        for (const auto& entry : wildcards) wild.push_back(entry.handler);
       }
       for (auto& h : copy) {
         try { h(e.payload); } catch (...) { /* 吞掉 handler 异常，不让一个坏 handler 杀了总线 */ }
+      }
+      for (auto& h : wild) {
+        try { h(e.topic, e.payload); } catch (...) { /* 通配 handler 异常同样隔离 */ }
       }
     }
 
@@ -99,8 +105,22 @@ EventBus::SubscriptionId EventBus::subscribe(const std::string& topic, Handler h
   return id;
 }
 
+EventBus::SubscriptionId EventBus::subscribeAll(WildcardHandler handler) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  SubscriptionId id = impl_->next_id++;
+  impl_->wildcards.push_back(Impl::WildcardEntry{id, std::move(handler)});
+  return id;
+}
+
 void EventBus::unsubscribe(const std::string& topic, SubscriptionId id) {
   std::lock_guard<std::mutex> lock(impl_->mutex);
+  if (topic == "*") {
+    auto& vec = impl_->wildcards;
+    vec.erase(std::remove_if(vec.begin(), vec.end(),
+                             [id](const Impl::WildcardEntry& e) { return e.id == id; }),
+              vec.end());
+    return;
+  }
   auto it = impl_->handlers.find(topic);
   if (it == impl_->handlers.end()) return;
   auto& vec = it->second;

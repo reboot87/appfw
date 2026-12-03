@@ -442,3 +442,66 @@ TEST(EventBus, DestroyFromWithinHandlerIsSafe) {
   // 给已 detach 的 worker 一点时间跑完 run() 并释放 Impl
   std::this_thread::sleep_for(100ms);
 }
+
+// ===== subscribeAll 通配订阅 =====
+
+TEST(EventBus, SubscribeAllReceivesEveryTopicWithTopicAndPayload) {
+  appfw::EventBus bus;
+  std::mutex m;
+  std::vector<std::string> topics;
+  std::vector<std::string> payloads;
+
+  const auto id = bus.subscribeAll(
+      [&](const std::string& topic, const std::string& payload) {
+        std::lock_guard<std::mutex> lock(m);
+        topics.push_back(topic);
+        payloads.push_back(payload);
+      });
+
+  bus.publish("topic.a", "alpha");
+  bus.publish("topic.b", "beta");
+  bus.flush();
+
+  ASSERT_EQ(topics.size(), 2u);
+  EXPECT_EQ(topics[0], "topic.a");
+  EXPECT_EQ(payloads[0], "alpha");
+  EXPECT_EQ(topics[1], "topic.b");
+  EXPECT_EQ(payloads[1], "beta");
+
+  // 通配订阅可被单独取消（不影响精确订阅）
+  bus.unsubscribe("*", id);
+  bus.publish("topic.a", "gamma");
+  bus.flush();
+  EXPECT_EQ(topics.size(), 2u);  // 不再新增
+}
+
+TEST(EventBus, SubscribeAllCoexistsWithExactSubscription) {
+  appfw::EventBus bus;
+  std::atomic<int> exact_count{0};
+  std::atomic<int> wild_count{0};
+
+  bus.subscribe("only", [&](const std::string&) { exact_count++; });
+  bus.subscribeAll([&](const std::string&, const std::string&) { wild_count++; });
+
+  bus.publish("only", "x");
+  bus.publish("other", "y");
+  bus.flush();
+
+  EXPECT_EQ(exact_count.load(), 1);  // 只收到 "only"
+  EXPECT_EQ(wild_count.load(), 2);   // 两个 topic 都收到
+}
+
+TEST(EventBus, ClearTopicDoesNotAffectSubscribeAll) {
+  appfw::EventBus bus;
+  std::atomic<int> wild_count{0};
+  bus.subscribeAll([&](const std::string&, const std::string&) { wild_count++; });
+
+  bus.publish("t", "1");
+  bus.flush();
+  EXPECT_EQ(wild_count.load(), 1);
+
+  bus.clear("t");  // 清精确订阅，不影响通配
+  bus.publish("t", "2");
+  bus.flush();
+  EXPECT_EQ(wild_count.load(), 2);
+}

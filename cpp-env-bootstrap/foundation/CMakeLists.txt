@@ -29,6 +29,10 @@ add_library(foundation SHARED
   src/ai.cpp
   src/crypto.cpp
   src/key_vault.cpp
+  src/rpc_framing.cpp
+  src/rpc_transport_win.cpp
+  src/rpc_transport_posix.cpp
+  src/rpc_bus_bridge.cpp
 )
 add_library(foundation::foundation ALIAS foundation)
 
