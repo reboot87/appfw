@@ -7,6 +7,7 @@ add_library(foundation SHARED
   src/config.cpp
   src/event_bus.cpp
   src/plugin_manager.cpp
+  src/plugin_manifest.cpp
   src/id.cpp
   src/time_utils.cpp
   src/thread_pool.cpp

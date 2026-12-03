@@ -25,8 +25,6 @@ std::unique_ptr<appfw::ILogger> makeLogger(appfw::IConfig& config) {
 } // namespace
 
 int main(int argc, char** argv) {
-  (void)argc; (void)argv;
-
   // 崩溃处理器最早初始化（含插件加载阶段）
   appfw::CrashHandlerConfig crashConfig;
   crashConfig.dumpDirectory = "crashes";
@@ -49,7 +47,7 @@ int main(int argc, char** argv) {
   appfw::ScopedLogger logScope(*logger);
 
   try {
-    return appfw::runApplication(*logger, config);   // 显式注入
+    return appfw::runApplication(argc, argv, *logger, config);   // 显式注入
   } catch (const std::exception& e) {
     appfw::logFatal(std::string("fatal error: ") + e.what());
     return 1;

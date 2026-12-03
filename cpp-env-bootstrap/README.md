@@ -141,7 +141,7 @@ foundation.dll（基础设施 + 插件 SDK，统一命名空间 appfw）
 appfw::MapConfig config;
 config.loadFromFile("app.conf");
 auto logger = makeLogger(config);              // 唯一决定实现的地方
-return appfw::runApplication(*logger, config); // 显式注入
+return appfw::runApplication(argc, argv, *logger, config); // 显式注入 + CLI 子命令分发
 
 // 插件：只使用注入的接口（插件只链接 foundation，include 路径都是 <foundation/...>）
 bool initialize(const appfw::PluginContext& ctx) override {
@@ -153,6 +153,8 @@ bool initialize(const appfw::PluginContext& ctx) override {
 ```
 
 `withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `appfw::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
+
+**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件可在 DLL 同级放置 `<name>_plugin.json` 清单（`name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`），宿主在 `LoadLibrary` 前读取：声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝加载（版本协商）；所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖，宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 逆序）。`list-plugins` 只读清单、不加载 DLL。
 
 ### 2.2 构建产物
 
@@ -201,6 +203,10 @@ ctest --test-dir build --output-on-failure
 - `test_ttl_cache.cpp`：TTL-LRU 命中/过期/容量淘汰/访问顺序刷新/单条 TTL 覆盖/并发（纯标准库，无 SQLite 也运行）
 - `test_rpc_transport.cpp`：跨进程 RPC 传输（Windows 命名管道 / POSIX Unix 套接字），NDJSON 帧、`call`/`notify` 往返、`broadcastNotification` 多客户端送达、全双工；`rpcEndpoint` 地址解析。nlohmann 关闭时验证工厂返回 disabled（桩分支）
 - `test_rpc_bus_bridge.cpp`：`RpcBusBridge` 把 EventBus 与 RPC 连接桥接——对端 `bus.publish`→本地订阅、本地 publish→对端 `bus.event` 广播、多客户端、与普通 RPC 共存；`EventBus::subscribeAll` 通配订阅支撑转发
+- `test_plugin_manifest.cpp`：外部插件清单 JSON 解析——必填 `name`/`version`、可选字段默认值、非法根/缺字段/坏 JSON 拒绝；nlohmann 关闭时走桩分支
+- `test_plugin_ordering.cpp`：`PluginRegistry::topologicalOrder()` 拓扑排序——依赖先于依赖方、同层字母序平局、缺失依赖与成环进入 `skipped`（附原因）、自依赖忽略、跨调用确定性
+- `test_cli.cpp`：`CliApp` 子命令分发——默认 `run`、显式命令透传剩余参数、未知命令返回 2、`-h`/`--help`/`help` 返回 0
+- `test_plugin_load_order.cpp` + `fake_plugins/{alpha,beta}_plugin`：端到端——扫描→读清单→版本协商→按依赖拓扑排序→能力校验→按序初始化，断言被依赖方（alpha）先于依赖方（beta）初始化
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 

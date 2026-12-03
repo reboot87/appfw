@@ -1,6 +1,7 @@
 #pragma once
 #include <foundation/foundation_api.h>
 #include <memory>
+#include <vector>
 
 // ========== 插件统一注册入口 ==========
 //
@@ -23,7 +24,12 @@
 //
 // 用法（插件 .cpp 里）：
 //   #include <foundation/plugin_export.h>
-//   PLUGIN_REGISTER(NetworkPlugin, "network", "1.0.0")
+//   PLUGIN_REGISTER(NetworkPlugin, "network", "1.0.0")              // 无依赖
+//   PLUGIN_REGISTER(Foo, "foo", "1.0.0", "bar", "baz")             // 依赖 bar、baz
+//
+// 依赖在注册时携带（早于 create/initialize），宿主据此拓扑排序初始化顺序。
+// 支持 0~8 个依赖；无依赖时省略后续参数。内部用计数分发（GET_MACRO + 哨兵 ~）
+// 规避 -Wpedantic 对变参宏零实参的告警，保证 -Werror 下编译通过。
 
 #if defined(_WIN32) || defined(__CYGWIN__)
   #define PLUGIN_ENTRY_API __declspec(dllexport)
@@ -31,9 +37,34 @@
   #define PLUGIN_ENTRY_API __attribute__((visibility("default")))
 #endif
 
-#define PLUGIN_REGISTER(ClassName, NameStr, VersionStr) \
+// ---- 实现细节：按实参个数分发到 APPFW_PLUGIN_REG_N（N = 实参总数 = 3 + 依赖数）----
+// APPFW_PLUGIN_REG_IMPL 是非变参宏（4 固定参数）；VecInit 带外层括号以容纳其中的逗号。
+#define APPFW_PLUGIN_REG_IMPL(Class, Name, Ver, VecInit) \
   extern "C" PLUGIN_ENTRY_API void appfw_plugin_entry() { \
     appfw::PluginRegistry::instance().registerFactory( \
-      NameStr, VersionStr, \
-      []() -> std::unique_ptr<appfw::IPlugin> { return std::make_unique<ClassName>(); }); \
+      Name, Ver, VecInit, \
+      []() -> std::unique_ptr<appfw::IPlugin> { return std::make_unique<Class>(); }); \
   }
+
+#define APPFW_GET_MACRO(_1,_2,_3,_4,_5,_6,_7,_8,_9,_10,_11,_12,NAME,...) NAME
+#define APPFW_PLUGIN_REG_DISPATCH(...) APPFW_GET_MACRO(__VA_ARGS__, \
+  APPFW_PLUGIN_REG_12, APPFW_PLUGIN_REG_11, APPFW_PLUGIN_REG_10, APPFW_PLUGIN_REG_9, \
+  APPFW_PLUGIN_REG_8,  APPFW_PLUGIN_REG_7,  APPFW_PLUGIN_REG_6,  APPFW_PLUGIN_REG_5, \
+  APPFW_PLUGIN_REG_4,  APPFW_PLUGIN_REG_3,  APPFW_PLUGIN_REG_2,  APPFW_PLUGIN_REG_1, \
+  ~)(__VA_ARGS__)
+
+#define APPFW_PLUGIN_REG_1(...)  static_assert(false, "PLUGIN_REGISTER: missing Name and Version arguments")
+#define APPFW_PLUGIN_REG_2(...)  static_assert(false, "PLUGIN_REGISTER: missing Version argument")
+#define APPFW_PLUGIN_REG_12(...) static_assert(false, "PLUGIN_REGISTER: at most 8 dependencies are supported")
+
+#define APPFW_PLUGIN_REG_3(C,N,V)                         APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{}))
+#define APPFW_PLUGIN_REG_4(C,N,V,d1)                      APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1}))
+#define APPFW_PLUGIN_REG_5(C,N,V,d1,d2)                   APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2}))
+#define APPFW_PLUGIN_REG_6(C,N,V,d1,d2,d3)                APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3}))
+#define APPFW_PLUGIN_REG_7(C,N,V,d1,d2,d3,d4)             APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4}))
+#define APPFW_PLUGIN_REG_8(C,N,V,d1,d2,d3,d4,d5)          APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5}))
+#define APPFW_PLUGIN_REG_9(C,N,V,d1,d2,d3,d4,d5,d6)       APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6}))
+#define APPFW_PLUGIN_REG_10(C,N,V,d1,d2,d3,d4,d5,d6,d7)   APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6,d7}))
+#define APPFW_PLUGIN_REG_11(C,N,V,d1,d2,d3,d4,d5,d6,d7,d8) APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6,d7,d8}))
+
+#define PLUGIN_REGISTER(...) APPFW_PLUGIN_REG_DISPATCH(__VA_ARGS__)

@@ -55,6 +55,7 @@ add_subdirectory(foundation)
 # ========== core 库 ==========
 add_library(core SHARED
   core/src/application.cpp
+  core/src/cli.cpp
   core/src/plugin_loader.cpp
 )
 add_library(core::core ALIAS core)

@@ -95,6 +95,10 @@ static void platform_unload(void* handle) {
 
 // ========== PluginLoader ==========
 
+std::string PluginLoader::pluginSuffix() {
+  return kPluginSuffix;
+}
+
 PluginLoader::PluginLoader(appfw::ILogger& logger) : logger_(logger) {}
 
 PluginLoader::~PluginLoader() {

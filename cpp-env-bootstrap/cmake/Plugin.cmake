@@ -38,6 +38,19 @@ function(add_core_plugin name)
   )
   # 插件 DLL 的实际输出目录由调用方通过 $<TARGET_FILE_DIR:plugin_${name}>
   # 获取（见 add_plugin_test），无需在这里额外设置源文件属性。
+
+  # 若插件源码目录存在 <name>_plugin.json 清单，复制到 DLL 输出目录（同级）。
+  # 宿主在 LoadLibrary 前读取清单（版本协商 / list-plugins 不加载 DLL）。
+  set(_manifest_src "${CMAKE_CURRENT_SOURCE_DIR}/${name}_plugin.json")
+  if(EXISTS "${_manifest_src}")
+    add_custom_command(TARGET plugin_${name} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${_manifest_src}"
+        "$<TARGET_FILE_DIR:plugin_${name}>/${name}_plugin.json"
+      COMMENT "Copying ${name} plugin manifest"
+      VERBATIM
+    )
+  endif()
 endfunction()
 
 # 插件测试辅助：测试 exe 会拿到 -DAPPFW_PLUGIN_DIR="..."

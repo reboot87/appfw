@@ -41,6 +41,10 @@ public:
   LoadResult loadOne(const std::string& dll_path);
   std::vector<std::string> loadedPaths() const;
 
+  // 插件 DLL 文件名后缀（平台相关：_plugin.dll / _plugin.so / _plugin.dylib）。
+  // 供应用层扫描目录时匹配，避免后缀逻辑在多处重复。
+  static std::string pluginSuffix();
+
 private:
   appfw::ILogger& logger_;
 

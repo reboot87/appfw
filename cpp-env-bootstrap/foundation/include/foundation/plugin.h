@@ -7,8 +7,13 @@
 #include <vector>
 #include <memory>
 #include <functional>
+#include <utility>
 
 namespace appfw {
+
+// 宿主插件 API 版本。插件清单可声明 api_version；声明且与此不一致则拒绝加载。
+// 未声明视为兼容（向后兼容旧插件）。破坏 IPlugin/PluginContext/PluginInfo ABI 时递增。
+inline constexpr int kPluginApiVersion = 1;
 
 struct PluginInfo {
   std::string name;
@@ -33,14 +38,25 @@ public:
 
 using PluginFactory = std::function<std::unique_ptr<IPlugin>()>;
 
+// 拓扑排序结果：order 为可安全初始化的顺序；skipped 为因缺失依赖/成环而跳过的插件。
+struct TopologyOrder {
+  std::vector<std::string> order;
+  std::vector<std::pair<std::string, std::string>> skipped;  // {name, 原因}
+};
+
 // 全局插件注册表（单例）
 class APPFW_API PluginRegistry {
 public:
   static PluginRegistry& instance();
   ~PluginRegistry();   // 显式声明，.cpp 里定义（Impl 是不完整类型，必须在 .cpp 里析构）
-  void registerFactory(const std::string& name, const std::string& version, PluginFactory factory);
+  void registerFactory(const std::string& name, const std::string& version,
+                       std::vector<std::string> dependencies, PluginFactory factory);
   std::unique_ptr<IPlugin> create(const std::string& name) const;
   std::vector<std::string> names() const;
+
+  // 按 dependencies 拓扑排序的初始化顺序（Kahn 算法，同层字母序平局 → 确定性）。
+  // 缺失依赖或成环的插件进入 skipped（附原因），不进入 order，不会被初始化。
+  TopologyOrder topologicalOrder() const;
   void setCurrentPlugin(const std::string& name);
   std::string currentPlugin() const;
 

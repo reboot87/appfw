@@ -5,7 +5,7 @@
 
 namespace appfw {
 
-// 应用入口：依赖由 Composition Root 显式注入。
-CORE_API int runApplication(appfw::ILogger& logger, appfw::IConfig& config);
+// 应用入口：依赖由 Composition Root 显式注入。argc/argv 用于 CLI 子命令分发。
+CORE_API int runApplication(int argc, char** argv, appfw::ILogger& logger, appfw::IConfig& config);
 
 } // namespace appfw

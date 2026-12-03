@@ -79,6 +79,22 @@ target_link_libraries(test_rpc_bus_bridge PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_rpc_bus_bridge)
 
+# V3-4: 插件清单 / 拓扑加载顺序 / CLI 子命令
+add_executable(test_plugin_manifest test_plugin_manifest.cpp)
+target_link_libraries(test_plugin_manifest PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_plugin_manifest)
+
+add_executable(test_plugin_ordering test_plugin_ordering.cpp)
+target_link_libraries(test_plugin_ordering PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_plugin_ordering)
+
+add_executable(test_cli test_cli.cpp)
+target_link_libraries(test_cli PRIVATE
+  core::core project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_cli)
+
 add_executable(test_ai test_ai.cpp)
 target_link_libraries(test_ai PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
@@ -166,4 +182,18 @@ endif()
 
 if(BUILD_PLUGIN_NETWORK)
   add_plugin_test(network lifecycle test_network_lifecycle.cpp)
+endif()
+
+# V3-4 加载顺序端到端：构建 alpha/beta 两个假插件 DLL + 清单，
+# 断言宿主按 registerFactory 依赖拓扑排序后初始化（alpha 先于 beta）。
+if(APPFW_USE_NLOHMANN)
+  add_core_plugin(alpha fake_plugins/alpha_plugin.cpp)
+  add_core_plugin(beta  fake_plugins/beta_plugin.cpp)
+  add_executable(test_plugin_load_order test_plugin_load_order.cpp)
+  target_link_libraries(test_plugin_load_order PRIVATE
+    core::core project_options project_sanitizers GTest::gtest_main)
+  target_compile_definitions(test_plugin_load_order PRIVATE
+    APPFW_FAKE_PLUGIN_DIR="$<TARGET_FILE_DIR:plugin_alpha>")
+  add_dependencies(test_plugin_load_order plugin_alpha plugin_beta)
+  gtest_discover_tests(test_plugin_load_order)
 endif()
