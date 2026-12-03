@@ -91,7 +91,7 @@ cmake --build build
 | `cmake/CompilerOptions.cmake` | 统一编译选项 + **CRT 一致性**（Debug 全 /MDd，Release 全 /MD） |
 | `cmake/Sanitizers.cmake` | ASan/UBSan/TSan 开关，独立构建 |
 | `cmake/Plugin.cmake` | `add_core_plugin()` / `add_plugin_test()` 辅助函数 |
-| `foundation/` | **统一基础库**：日志/配置接口与默认实现 + 事件总线 + 服务注册表 + 插件 SDK（`IPlugin`/`PluginContext`/`PLUGIN_REGISTER`）+ 通用工具（Result/ScopeGuard/string/path/id/time/assert/format）+ 并发（cancellation_token/thread_pool/task_queue）+ 系统集成（runProcess 子进程 / IFileWatcher 目录监听）+ 文件 I/O（atomic_write/大文件行索引）+ 压缩（gzip/zip）+ KV（SQLite/内存）+ JSON + JSON-RPC + WebSocket + 崩溃捕获（minidump/backtrace）+ AI 适配层（OpenAI 兼容，普通/流式）；插件只依赖这一层 |
+| `foundation/` | **统一基础库**：日志/配置接口与默认实现 + 事件总线 + 服务注册表 + 插件 SDK（`IPlugin`/`PluginContext`/`PLUGIN_REGISTER`）+ 通用工具（Result/ScopeGuard/string/path/id/time/assert/format）+ 并发（cancellation_token/thread_pool/task_queue）+ 系统集成（runProcess 子进程 / IFileWatcher 目录监听）+ 文件 I/O（atomic_write/大文件行索引）+ 压缩（gzip/zip）+ KV（SQLite/内存）+ JSON + JSON-RPC + WebSocket + 崩溃捕获（minidump/backtrace）+ AI 适配层（OpenAI 兼容，普通/流式）+ 密码学（SHA-256/HMAC-SHA256/AES-256-GCM/安全随机/secureErase）+ 密钥保险箱（IKeyVault，内存/AES-GCM 文件后端）+ TLS（HTTPS 客户端）；插件只依赖这一层 |
 | `include/core/` | 宿主公开头文件（`application.h` / `plugin_loader.h` / `core_api.h`）——只含宿主实现，不含基础设施与插件 SDK |
 | `core/src/` | core 实现 + Composition Root（main） |
 | `plugins/network/` | 示例插件（自注册演示，通过 `PluginContext` 使用注入依赖） |
@@ -120,9 +120,12 @@ foundation.dll（基础设施 + 插件 SDK，统一命名空间 appfw）
   ├─ KV：IKvStore 接口 + SQLite 后端（互斥串行、持久化）+ 纯内存后端（降级用）
   ├─ 系统集成：runProcess（子进程重定向/超时/取消）/ IFileWatcher（文件变化监听）
   ├─ 崩溃捕获：installCrashHandler（Windows unhandled exception + MiniDump；POSIX signal + backtrace）
+  ├─ 密码学：SHA-256 / HMAC-SHA256 / AES-256-GCM / 安全随机 / secureErase（mbedTLS 后端，公开 API 零第三方符号）
+  ├─ 密钥保险箱：IKeyVault 接口 + 内存后端 + AES-GCM 加密文件后端（主密钥 32 字节，错密钥/篡改不可解）
+  ├─ TLS：`APPFW_USE_MBEDTLS` 开启后 `IHttpClient` 支持 `https://`（httplib mbedTLS 后端）
   ├─ AI：IAiClient 传输无关接口 + OpenAI 兼容 Chat Completions（普通/流式，复用 IHttpClient）
   └─ 序列化与 IPC：json / JsonRpcDispatcher / IWebSocketServer
-       （第三方 nlohmann / ixwebsocket 仅存在于 foundation 内部，产品不直接引用）
+       （第三方 nlohmann / ixwebsocket / mbedtls 仅存在于 foundation 内部，产品不直接引用）
 ```
 
 **分层要点**：`EventBus` / `ServiceRegistry` 是与宿主无关的基础设施，插件 SDK（`IPlugin` 等）是插件契约——它们都放在 `foundation`，这样第三方插件编译时只需链接 `foundation`，不必链接宿主 `core`。`core` 只剩宿主实现（插件加载器、应用装配、版本信息）。全项目统一在 `appfw` 命名空间下。
@@ -183,13 +186,16 @@ ctest --test-dir build --output-on-failure
 - `test_file_watcher.cpp`：目录监听新增/修改/删除/重命名、递归、回调异常隔离
 - `test_crash_handler.cpp` + `crash_probe.cpp`：安装/卸载幂等；子进程真实崩溃后验证 minidump/报告与元信息落盘
 - `test_ai.cpp`：OpenAI 兼容适配器的请求构造、响应解析、SSE 流式拼接、错误状态/非法 JSON、消费方提前停止
+- `test_http_core.cpp` / `test_http_stream.cpp` / `test_http_file.cpp` / `test_http_routing.cpp`：HTTP 客户端/服务端、流式上传下载、文件传输、路由与参数/百分号解码（TLS 开启时验证 https base URL 被接受）
 - `test_json.cpp` / `test_json_rpc.cpp`：JSON 封装与 JSON-RPC 分发
 - `test_websocket.cpp` + `smoke_ws.mjs`：WebSocket 接口契约 + Node 客户端端到端冒烟（ping→pong、shutdown→退出 0）
 - `test_network_lifecycle.cpp`：插件通过 `PluginContext` 使用注入日志；依赖缺失时返回 false 而非崩溃
+- `test_crypto.cpp`：SHA-256 / HMAC-SHA256 已知向量、AES-256-GCM 往返与篡改/错密钥拒绝、安全随机、secureClear（mbedTLS 关闭时走桩分支）
+- `test_key_vault.cpp`：内存 CRUD；文件保险箱持久化/重开、错主密钥与篡改不可解（mbedTLS 关闭时走桩分支）
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 
-**第三方依赖开关**（顶层 `CMakeLists.txt`）：`APPFW_USE_NLOHMANN`（默认 ON）、`APPFW_USE_IXWEBSOCKET`（默认 ON）、`APPFW_USE_CPPHTTPLIB`（默认 ON）、`APPFW_USE_FMT`（默认 OFF）、`APPFW_USE_ZLIB`（默认 ON，gzip）、`APPFW_USE_MINIZ`（默认 ON，zip）、`APPFW_USE_SQLITE`（默认 ON，KV 后端）。关闭时对应模块编译为桩（功能不可用但保证可编译），第三方库经 FetchContent 引入、SYSTEM 包含隔离其警告，且**只允许出现在 foundation 内部**。
+**第三方依赖开关**（顶层 `CMakeLists.txt`）：`APPFW_USE_NLOHMANN`（默认 ON）、`APPFW_USE_IXWEBSOCKET`（默认 ON）、`APPFW_USE_CPPHTTPLIB`（默认 ON）、`APPFW_USE_FMT`（默认 OFF）、`APPFW_USE_ZLIB`（默认 ON，gzip）、`APPFW_USE_MINIZ`（默认 ON，zip）、`APPFW_USE_SQLITE`（默认 ON，KV 后端）、`APPFW_USE_MBEDTLS`（默认 ON，密码学 + TLS/HTTPS）。关闭时对应模块编译为桩（功能不可用但保证可编译），第三方库经 FetchContent 引入、SYSTEM 包含隔离其警告，且**只允许出现在 foundation 内部**。
 
 ### 3.2 Sanitizer 构建（崩溃预防）
 

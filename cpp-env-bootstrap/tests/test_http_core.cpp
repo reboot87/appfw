@@ -361,6 +361,24 @@ TEST(HttpCore, BindConflictReturnsError) {
   first->stop();
 }
 
+#ifdef APPFW_HAS_TLS
+TEST(HttpCore, HttpsBaseUrlAcceptedWhenTlsEnabled) {
+  appfw::HttpClientOptions options;
+  options.baseUrl = "https://127.0.0.1:1";  // 必定拒绝连接，但不应在 URL 校验阶段失败
+  options.connectionTimeoutMs = 200;
+  options.readTimeoutMs = 200;
+  options.writeTimeoutMs = 200;
+  auto client = appfw::createHttpClient(options);
+  appfw::HttpRequest request;
+  request.method = "GET";
+  request.target = "/";
+  auto result = client->request(request);
+  ASSERT_FALSE(result);
+  EXPECT_EQ(result.error().message.find("must use http"), std::string::npos)
+      << result.error().message;
+}
+#endif
+
 #else
 
 TEST(HttpCore, DisabledFactoriesReturnErrors) {

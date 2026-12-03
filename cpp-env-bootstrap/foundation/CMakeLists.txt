@@ -25,6 +25,8 @@ add_library(foundation SHARED
   src/sqlite_kv_store.cpp
   src/crash_handler.cpp
   src/ai.cpp
+  src/crypto.cpp
+  src/key_vault.cpp
 )
 add_library(foundation::foundation ALIAS foundation)
 
@@ -53,6 +55,20 @@ if(APPFW_USE_NLOHMANN)
   target_compile_definitions(foundation PUBLIC APPFW_HAS_NLOHMANN)
 endif()
 
+# ===== 加密 / TLS：mbedTLS 仅 foundation 内部使用，提供加密原语并给 httplib 提供 TLS =====
+if(APPFW_USE_MBEDTLS)
+  include(FetchContent)
+  set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+  set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(mbedtls
+    URL https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/mbedtls-3.5.2.zip
+  )
+  FetchContent_MakeAvailable(mbedtls)
+  target_link_libraries(foundation PRIVATE mbedtls)
+  target_compile_definitions(foundation PUBLIC APPFW_HAS_MBEDTLS APPFW_HAS_TLS)
+endif()
+
 # ===== WebSocket：ixwebsocket 仅 foundation 内部使用（PRIVATE，不泄漏到产品） =====
 if(APPFW_USE_IXWEBSOCKET)
   set(USE_TLS OFF CACHE BOOL "" FORCE)   # 仅 ws://，不引入 OpenSSL
@@ -73,15 +89,26 @@ endif()
 if(APPFW_USE_CPPHTTPLIB)
   include(FetchContent)
   FetchContent_Declare(cpp_httplib
-    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.15.3.zip
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.32.0.zip
   )
   FetchContent_GetProperties(cpp_httplib)
   if(NOT cpp_httplib_POPULATED)
     FetchContent_Populate(cpp_httplib)
   endif()
-  # 不 add_subdirectory，不继承项目警告；不定义 TLS/压缩宏，可选依赖均关闭。
+  # 不 add_subdirectory，不继承项目警告；可选依赖均关闭。
   target_include_directories(foundation SYSTEM PRIVATE ${cpp_httplib_SOURCE_DIR})
   target_compile_definitions(foundation PUBLIC APPFW_HAS_HTTP)
+  if(APPFW_USE_MBEDTLS)
+    # 让 httplib 用 mbedTLS 实现 https：宏必须在包含 httplib.h 前定义（PRIVATE 对 foundation 自身源码生效）。
+    # 注意：APPFW_HAS_TLS 是编译期定义而非 CMake 变量，这里用选项变量 APPFW_USE_MBEDTLS 作条件。
+    target_compile_definitions(foundation PRIVATE CPPHTTPLIB_MBEDTLS_SUPPORT)
+    # httplib 的 mbedTLS 后端在 Windows 上通过系统证书库（crypt32）加载/校验 CA。
+    target_link_libraries(foundation PRIVATE $<$<PLATFORM_ID:Windows>:crypt32>)
+  endif()
+  # httplib v0.32+ 要求 Windows 10+（_WIN32_WINNT >= 0x0A00），否则编译期 #error。
+  target_compile_definitions(foundation PRIVATE
+    $<$<PLATFORM_ID:Windows>:_WIN32_WINNT=0x0A00>
+    $<$<PLATFORM_ID:Windows>:WINVER=0x0A00>)
   target_link_libraries(foundation PRIVATE $<$<PLATFORM_ID:Windows>:ws2_32>)
 endif()
 

@@ -360,7 +360,7 @@ public:
     bool parseOk = false;
     try {
       parseOk = reader_(
-          [&](const httplib::MultipartFormData& file) {
+          [&](const httplib::FormData& file) {
             if (stopping) return true;
             HttpMultipartPartInfo info;
             info.name = file.name;

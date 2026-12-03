@@ -44,6 +44,16 @@ target_link_libraries(test_sqlite_kv PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_sqlite_kv)
 
+add_executable(test_crypto test_crypto.cpp)
+target_link_libraries(test_crypto PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_crypto)
+
+add_executable(test_key_vault test_key_vault.cpp)
+target_link_libraries(test_key_vault PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_key_vault)
+
 add_executable(test_ai test_ai.cpp)
 target_link_libraries(test_ai PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)

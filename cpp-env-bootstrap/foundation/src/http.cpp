@@ -34,9 +34,16 @@ public:
     if (request.body.size() > options_.maxBufferedBodyBytes) {
       return Error{"HTTP request body exceeds the configured buffer limit"};
     }
+#ifdef APPFW_HAS_TLS
+    if (options_.baseUrl.rfind("http://", 0) != 0 &&
+        options_.baseUrl.rfind("https://", 0) != 0) {
+      return Error{"HTTP base URL must use http:// or https://"};
+    }
+#else
     if (options_.baseUrl.rfind("http://", 0) != 0) {
       return Error{"HTTP base URL must use http://"};
     }
+#endif
 
     const std::string target = request.target.empty() ? "/" : request.target;
     if (target.front() != '/') {
@@ -58,9 +65,11 @@ public:
       nativeRequest.headers.emplace(header.first, header.second);
     }
 
-    nativeRequest.progress = [&cancellationToken](std::uint64_t, std::uint64_t) {
+    const auto cancelProgress = [&cancellationToken](std::size_t, std::size_t) {
       return !cancellationToken.isCanceled();
     };
+    nativeRequest.download_progress = cancelProgress;
+    nativeRequest.upload_progress = cancelProgress;
 
     constexpr std::size_t chunkBytes = 64 * 1024;
     Error streamError;

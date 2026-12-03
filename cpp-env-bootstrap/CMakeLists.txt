@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(CppBootstrap VERSION 0.1.0 LANGUAGES CXX)
 
+# FetchContent 解压使用提取时刻时间戳，避免归档旧时间戳导致增量构建漏编第三方头文件。
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)
+endif()
+
 # ========== 全局 C++ 标准 ==========
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +47,7 @@ option(APPFW_USE_FMT "Use fmt as backend for appfw::format" OFF)
 option(APPFW_USE_ZLIB "Use zlib inside foundation (gzip)" ON)
 option(APPFW_USE_MINIZ "Use miniz inside foundation (zip archives)" ON)
 option(APPFW_USE_SQLITE "Use SQLite inside foundation (KV store backend)" ON)
+option(APPFW_USE_MBEDTLS "Use mbedTLS inside foundation (crypto + HTTPS/TLS)" ON)
 
 # ========== foundation 基础库（独立层，非插件） ==========
 add_subdirectory(foundation)
