@@ -1,5 +1,6 @@
 #include <core/application.h>
 #include <core/core_api.h>
+#include <foundation/crash_handler.h>
 #include <foundation/log.h>
 #include <foundation/log_scope.h>
 #include <foundation/config.h>
@@ -7,26 +8,6 @@
 #include <string>
 #include <exception>
 #include <memory>
-
-// 崩溃处理器占位（后续接入 crashpad/breakpad）
-namespace appfw {
-class CrashHandler {
-public:
-  struct Config {
-    std::string dumpDirectory;
-    std::string appVersion;
-    std::string commitHash;
-  };
-  static CrashHandler& instance() {
-    static CrashHandler handler;
-    return handler;
-  }
-  void initialize(const Config& config) { config_ = config; }
-  const Config& config() const { return config_; }
-private:
-  Config config_;
-};
-}
 
 namespace {
 
@@ -47,9 +28,16 @@ int main(int argc, char** argv) {
   (void)argc; (void)argv;
 
   // 崩溃处理器最早初始化（含插件加载阶段）
-  appfw::CrashHandler::instance().initialize({
-    "crashes", appfw::appVersion(), appfw::gitCommitHash()
-  });
+  appfw::CrashHandlerConfig crashConfig;
+  crashConfig.dumpDirectory = "crashes";
+  crashConfig.appVersion = appfw::appVersion();
+  crashConfig.commitHash = appfw::gitCommitHash();
+  crashConfig.applicationName = "CppBootstrap";
+  appfw::Error crashError;
+  if (!appfw::installCrashHandler(crashConfig, crashError)) {
+    std::cerr << "warning: crash handler disabled: " << crashError.message
+              << "\n";
+  }
 
   // 入口处组装依赖：先配置，再由配置决定日志实现
   appfw::MapConfig config;

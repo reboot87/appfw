@@ -11,10 +11,20 @@ add_library(foundation SHARED
   src/time_utils.cpp
   src/thread_pool.cpp
   src/file_utils.cpp
+  src/file_watcher.cpp
+  src/process.cpp
   src/line_index.cpp
   src/json.cpp
   src/json_rpc.cpp
   src/websocket.cpp
+  src/http.cpp
+  src/http_server.cpp
+  src/http_file.cpp
+  src/compression.cpp
+  src/kv_store.cpp
+  src/sqlite_kv_store.cpp
+  src/crash_handler.cpp
+  src/ai.cpp
 )
 add_library(foundation::foundation ALIAS foundation)
 
@@ -25,6 +35,8 @@ target_include_directories(foundation
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(foundation PUBLIC project_options project_sanitizers)
+# 崩溃捕获：Windows 用系统 DbgHelp 写 minidump（不引入第三方崩溃库）。
+target_link_libraries(foundation PRIVATE $<$<PLATFORM_ID:Windows>:dbghelp>)
 
 # ===== JSON：nlohmann 仅 foundation 内部使用，SYSTEM 包含隔离其警告 =====
 if(APPFW_USE_NLOHMANN)
@@ -55,4 +67,92 @@ if(APPFW_USE_IXWEBSOCKET)
   # ix 头以 SYSTEM 包含，避免第三方头警告触发 -Werror。
   target_include_directories(foundation SYSTEM PRIVATE ${ixwebsocket_SOURCE_DIR})
   target_compile_definitions(foundation PUBLIC APPFW_HAS_IXWEBSOCKET)
+endif()
+
+# ===== HTTP：固定 release，仅 foundation 私有头文件模式使用 =====
+if(APPFW_USE_CPPHTTPLIB)
+  include(FetchContent)
+  FetchContent_Declare(cpp_httplib
+    URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.15.3.zip
+  )
+  FetchContent_GetProperties(cpp_httplib)
+  if(NOT cpp_httplib_POPULATED)
+    FetchContent_Populate(cpp_httplib)
+  endif()
+  # 不 add_subdirectory，不继承项目警告；不定义 TLS/压缩宏，可选依赖均关闭。
+  target_include_directories(foundation SYSTEM PRIVATE ${cpp_httplib_SOURCE_DIR})
+  target_compile_definitions(foundation PUBLIC APPFW_HAS_HTTP)
+  target_link_libraries(foundation PRIVATE $<$<PLATFORM_ID:Windows>:ws2_32>)
+endif()
+
+# ===== 压缩 / KV：第三方 C 源码编译到独立 target，SYSTEM 包含且不继承项目警告 =====
+if(APPFW_USE_ZLIB OR APPFW_USE_MINIZ OR APPFW_USE_SQLITE)
+  enable_language(C)
+endif()
+
+if(APPFW_USE_ZLIB)
+  include(FetchContent)
+  FetchContent_Declare(appfw_zlib_src
+    URL https://github.com/madler/zlib/archive/refs/tags/v1.3.1.zip
+  )
+  FetchContent_GetProperties(appfw_zlib_src)
+  if(NOT appfw_zlib_src_POPULATED)
+    FetchContent_Populate(appfw_zlib_src)
+  endif()
+  add_library(appfw_zlib STATIC
+    ${appfw_zlib_src_SOURCE_DIR}/adler32.c
+    ${appfw_zlib_src_SOURCE_DIR}/compress.c
+    ${appfw_zlib_src_SOURCE_DIR}/crc32.c
+    ${appfw_zlib_src_SOURCE_DIR}/deflate.c
+    ${appfw_zlib_src_SOURCE_DIR}/gzclose.c
+    ${appfw_zlib_src_SOURCE_DIR}/gzlib.c
+    ${appfw_zlib_src_SOURCE_DIR}/gzread.c
+    ${appfw_zlib_src_SOURCE_DIR}/gzwrite.c
+    ${appfw_zlib_src_SOURCE_DIR}/infback.c
+    ${appfw_zlib_src_SOURCE_DIR}/inffast.c
+    ${appfw_zlib_src_SOURCE_DIR}/inflate.c
+    ${appfw_zlib_src_SOURCE_DIR}/inftrees.c
+    ${appfw_zlib_src_SOURCE_DIR}/trees.c
+    ${appfw_zlib_src_SOURCE_DIR}/uncompr.c
+    ${appfw_zlib_src_SOURCE_DIR}/zutil.c
+  )
+  target_include_directories(appfw_zlib SYSTEM PUBLIC ${appfw_zlib_src_SOURCE_DIR})
+  target_link_libraries(foundation PRIVATE appfw_zlib)
+  target_compile_definitions(foundation PUBLIC APPFW_HAS_ZLIB)
+endif()
+
+if(APPFW_USE_MINIZ)
+  include(FetchContent)
+  FetchContent_Declare(appfw_miniz_src
+    URL https://github.com/richgel999/miniz/releases/download/3.0.2/miniz-3.0.2.zip
+  )
+  FetchContent_GetProperties(appfw_miniz_src)
+  if(NOT appfw_miniz_src_POPULATED)
+    FetchContent_Populate(appfw_miniz_src)
+  endif()
+  add_library(appfw_miniz STATIC ${appfw_miniz_src_SOURCE_DIR}/miniz.c)
+  target_include_directories(appfw_miniz SYSTEM PUBLIC ${appfw_miniz_src_SOURCE_DIR})
+  # 关闭 zlib 兼容宏名，避免与 zlib 头在同一编译单元里冲突。
+  target_compile_definitions(appfw_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+  target_link_libraries(foundation PRIVATE appfw_miniz)
+  target_compile_definitions(foundation PUBLIC APPFW_HAS_MINIZ)
+endif()
+
+if(APPFW_USE_SQLITE)
+  include(FetchContent)
+  FetchContent_Declare(appfw_sqlite_src
+    URL https://www.sqlite.org/2024/sqlite-amalgamation-3450100.zip
+  )
+  FetchContent_GetProperties(appfw_sqlite_src)
+  if(NOT appfw_sqlite_src_POPULATED)
+    FetchContent_Populate(appfw_sqlite_src)
+  endif()
+  add_library(appfw_sqlite3 STATIC ${appfw_sqlite_src_SOURCE_DIR}/sqlite3.c)
+  target_include_directories(appfw_sqlite3 SYSTEM PUBLIC ${appfw_sqlite_src_SOURCE_DIR})
+  target_compile_definitions(appfw_sqlite3 PRIVATE
+    SQLITE_THREADSAFE=1
+    SQLITE_DEFAULT_MEMSTATUS=0
+  )
+  target_link_libraries(foundation PRIVATE appfw_sqlite3)
+  target_compile_definitions(foundation PUBLIC APPFW_HAS_SQLITE)
 endif()

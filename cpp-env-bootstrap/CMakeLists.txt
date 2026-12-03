@@ -37,7 +37,11 @@ message(STATUS "Building ${PROJECT_NAME} v${PROJECT_VERSION} (${GIT_COMMIT_HASH}
 # ========== 基础库第三方依赖开关（第三方仅 foundation 内部使用） ==========
 option(APPFW_USE_NLOHMANN "Use nlohmann/json inside foundation (appfw::json)" ON)
 option(APPFW_USE_IXWEBSOCKET "Use ixwebsocket inside foundation (websocket server)" ON)
+option(APPFW_USE_CPPHTTPLIB "Use cpp-httplib inside foundation (HTTP client/server)" ON)
 option(APPFW_USE_FMT "Use fmt as backend for appfw::format" OFF)
+option(APPFW_USE_ZLIB "Use zlib inside foundation (gzip)" ON)
+option(APPFW_USE_MINIZ "Use miniz inside foundation (zip archives)" ON)
+option(APPFW_USE_SQLITE "Use SQLite inside foundation (KV store backend)" ON)
 
 # ========== foundation 基础库（独立层，非插件） ==========
 add_subdirectory(foundation)

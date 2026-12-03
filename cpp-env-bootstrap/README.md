@@ -91,7 +91,7 @@ cmake --build build
 | `cmake/CompilerOptions.cmake` | 统一编译选项 + **CRT 一致性**（Debug 全 /MDd，Release 全 /MD） |
 | `cmake/Sanitizers.cmake` | ASan/UBSan/TSan 开关，独立构建 |
 | `cmake/Plugin.cmake` | `add_core_plugin()` / `add_plugin_test()` 辅助函数 |
-| `foundation/` | **统一基础库**：日志/配置接口与默认实现 + 事件总线 + 服务注册表 + 插件 SDK（`IPlugin`/`PluginContext`/`PLUGIN_REGISTER`）+ 通用工具（Result/ScopeGuard/string/path/id/time/assert/format）+ 并发（cancellation_token/thread_pool/task_queue）+ 文件 I/O（atomic_write/大文件行索引）+ JSON + JSON-RPC + WebSocket；插件只依赖这一层 |
+| `foundation/` | **统一基础库**：日志/配置接口与默认实现 + 事件总线 + 服务注册表 + 插件 SDK（`IPlugin`/`PluginContext`/`PLUGIN_REGISTER`）+ 通用工具（Result/ScopeGuard/string/path/id/time/assert/format）+ 并发（cancellation_token/thread_pool/task_queue）+ 系统集成（runProcess 子进程 / IFileWatcher 目录监听）+ 文件 I/O（atomic_write/大文件行索引）+ 压缩（gzip/zip）+ KV（SQLite/内存）+ JSON + JSON-RPC + WebSocket + 崩溃捕获（minidump/backtrace）+ AI 适配层（OpenAI 兼容，普通/流式）；插件只依赖这一层 |
 | `include/core/` | 宿主公开头文件（`application.h` / `plugin_loader.h` / `core_api.h`）——只含宿主实现，不含基础设施与插件 SDK |
 | `core/src/` | core 实现 + Composition Root（main） |
 | `plugins/network/` | 示例插件（自注册演示，通过 `PluginContext` 使用注入依赖） |
@@ -116,6 +116,11 @@ foundation.dll（基础设施 + 插件 SDK，统一命名空间 appfw）
   ├─ 通用工具：Result / ScopeGuard / string / path / id / time / assert / format
   ├─ 并发：CancellationToken / ThreadPool / TaskQueue
   ├─ 文件 I/O：atomicWrite / LineIndex（大文件行索引，>100MB 不读全文入内存）
+  ├─ 压缩：gzip 内存/文件流式压缩，zip 归档创建/解压/列举（防 zip-slip）
+  ├─ KV：IKvStore 接口 + SQLite 后端（互斥串行、持久化）+ 纯内存后端（降级用）
+  ├─ 系统集成：runProcess（子进程重定向/超时/取消）/ IFileWatcher（文件变化监听）
+  ├─ 崩溃捕获：installCrashHandler（Windows unhandled exception + MiniDump；POSIX signal + backtrace）
+  ├─ AI：IAiClient 传输无关接口 + OpenAI 兼容 Chat Completions（普通/流式，复用 IHttpClient）
   └─ 序列化与 IPC：json / JsonRpcDispatcher / IWebSocketServer
        （第三方 nlohmann / ixwebsocket 仅存在于 foundation 内部，产品不直接引用）
 ```
@@ -172,13 +177,19 @@ ctest --test-dir build --output-on-failure
 - `test_utils.cpp`：Result / ScopeGuard / string / path / id / time / assert / format
 - `test_concurrency.cpp`：CancellationToken / ThreadPool / TaskQueue
 - `test_io.cpp`：file_utils / LineIndex（含 >100MB 大文件行索引）
+- `test_compression.cpp`：gzip 内存/文件往返与损坏检测、zip 创建/解压/列举与非法条目名拒绝
+- `test_sqlite_kv.cpp`：SQLite KV 增删查改/前缀列举/持久化/并发，内存后端行为
+- `test_process.cpp` + `process_probe.cpp`：子进程退出码、stdin/stdout/stderr、超时/取消、流式回调、输出上限
+- `test_file_watcher.cpp`：目录监听新增/修改/删除/重命名、递归、回调异常隔离
+- `test_crash_handler.cpp` + `crash_probe.cpp`：安装/卸载幂等；子进程真实崩溃后验证 minidump/报告与元信息落盘
+- `test_ai.cpp`：OpenAI 兼容适配器的请求构造、响应解析、SSE 流式拼接、错误状态/非法 JSON、消费方提前停止
 - `test_json.cpp` / `test_json_rpc.cpp`：JSON 封装与 JSON-RPC 分发
 - `test_websocket.cpp` + `smoke_ws.mjs`：WebSocket 接口契约 + Node 客户端端到端冒烟（ping→pong、shutdown→退出 0）
 - `test_network_lifecycle.cpp`：插件通过 `PluginContext` 使用注入日志；依赖缺失时返回 false 而非崩溃
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 
-**第三方依赖开关**（顶层 `CMakeLists.txt`）：`APPFW_USE_NLOHMANN`（默认 ON）、`APPFW_USE_IXWEBSOCKET`（默认 ON）、`APPFW_USE_FMT`（默认 OFF）。关闭时对应模块编译为桩（功能不可用但保证可编译），第三方库经 FetchContent 引入、SYSTEM 包含隔离其警告，且**只允许出现在 foundation 内部**。
+**第三方依赖开关**（顶层 `CMakeLists.txt`）：`APPFW_USE_NLOHMANN`（默认 ON）、`APPFW_USE_IXWEBSOCKET`（默认 ON）、`APPFW_USE_CPPHTTPLIB`（默认 ON）、`APPFW_USE_FMT`（默认 OFF）、`APPFW_USE_ZLIB`（默认 ON，gzip）、`APPFW_USE_MINIZ`（默认 ON，zip）、`APPFW_USE_SQLITE`（默认 ON，KV 后端）。关闭时对应模块编译为桩（功能不可用但保证可编译），第三方库经 FetchContent 引入、SYSTEM 包含隔离其警告，且**只允许出现在 foundation 内部**。
 
 ### 3.2 Sanitizer 构建（崩溃预防）
 

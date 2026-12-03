@@ -2,14 +2,14 @@
 # 规则：
 #   1. foundation 不得 include <core/...>（基础设施不反向依赖宿主）。
 #   2. 除 foundation 外，core/plugins/tests/include 不得出现业务第三方符号或头
-#      （nlohmann / ixwebsocket）。第三方只允许在 foundation 内部。
+#      （nlohmann / ixwebsocket / zlib / miniz / sqlite3）。第三方只允许在 foundation 内部。
 #      googletest 属测试工具链，不在此约束内。
 # 任何违规输出明细并以退出码 1 结束；全部通过输出 OK 并退出 0。
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot   # cpp-env-bootstrap 根
 $script:failures = @()
 
-$thirdParty = 'nlohmann::|ixwebsocket::|#include\s*<\s*(nlohmann|ixwebsocket)/'
+$thirdParty = 'nlohmann::|ixwebsocket::|#include\s*<\s*(nlohmann|ixwebsocket)/|#include\s*[<"](zlib|miniz|sqlite3)|sqlite3_|mz_zip_|MINIZ_NO_'
 
 function Add-Scan {
   param([string]$dir, [string]$pattern, [string]$message)
@@ -20,7 +20,7 @@ function Add-Scan {
     foreach ($line in (Get-Content $file)) {
       $n++
       if ($line.TrimStart().StartsWith('//')) { continue }  # 跳过整行注释，降低误报
-      if ($line -match $pattern) { $script:failures += "${message}: ${file}:${n}" }
+      if ($line -cmatch $pattern) { $script:failures += "${message}: ${file}:${n}" }
     }
   }
 }

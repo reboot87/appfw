@@ -34,6 +34,51 @@ target_link_libraries(test_io PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_io)
 
+add_executable(test_compression test_compression.cpp)
+target_link_libraries(test_compression PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_compression)
+
+add_executable(test_sqlite_kv test_sqlite_kv.cpp)
+target_link_libraries(test_sqlite_kv PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_sqlite_kv)
+
+add_executable(test_ai test_ai.cpp)
+target_link_libraries(test_ai PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_ai)
+
+# 崩溃捕获：辅助程序安装处理器后真实崩溃，主测试用 runProcess 拉起并检查产物。
+add_executable(crash_probe crash_probe.cpp)
+target_link_libraries(crash_probe PRIVATE
+  foundation::foundation project_options project_sanitizers)
+
+add_executable(test_crash_handler test_crash_handler.cpp)
+target_link_libraries(test_crash_handler PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+target_compile_definitions(test_crash_handler PRIVATE
+  CRASH_PROBE_PATH="$<TARGET_FILE:crash_probe>")
+add_dependencies(test_crash_handler crash_probe)
+gtest_discover_tests(test_crash_handler)
+
+# 子进程测试辅助程序：不链接 foundation / gtest，仅标准库 + 编译选项。
+add_executable(process_probe process_probe.cpp)
+target_link_libraries(process_probe PRIVATE project_options)
+
+add_executable(test_process test_process.cpp)
+target_link_libraries(test_process PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+target_compile_definitions(test_process PRIVATE
+  PROCESS_PROBE_PATH="$<TARGET_FILE:process_probe>")
+add_dependencies(test_process process_probe)
+gtest_discover_tests(test_process)
+
+add_executable(test_file_watcher test_file_watcher.cpp)
+target_link_libraries(test_file_watcher PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_file_watcher)
+
 add_executable(test_json test_json.cpp)
 target_link_libraries(test_json PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
@@ -48,6 +93,30 @@ add_executable(test_websocket test_websocket.cpp)
 target_link_libraries(test_websocket PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_websocket)
+
+add_executable(test_http_core test_http_core.cpp)
+target_link_libraries(test_http_core PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_http_core)
+
+add_executable(test_http_stream test_http_stream.cpp)
+target_link_libraries(test_http_stream PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_http_stream)
+
+add_executable(test_http_file test_http_file.cpp)
+target_link_libraries(test_http_file PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_http_file)
+
+add_executable(test_http_routing test_http_routing.cpp)
+target_link_libraries(test_http_routing PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+if(WIN32)
+  # 仅测试内用原始回环 socket 验证字面 '+' query 解码。
+  target_link_libraries(test_http_routing PRIVATE ws2_32)
+endif()
+gtest_discover_tests(test_http_routing)
 
 # WebSocket 端到端冒烟：C++ echo/rpc 服务器 + Node 内置 WebSocket 客户端
 add_executable(ws_echo_server ws_echo_server.cpp)
