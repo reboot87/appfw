@@ -118,6 +118,10 @@ foundation.dll（基础设施 + 插件 SDK，统一命名空间 appfw）
   ├─ 文件 I/O：atomicWrite / LineIndex（大文件行索引，>100MB 不读全文入内存）
   ├─ 压缩：gzip 内存/文件流式压缩，zip 归档创建/解压/列举（防 zip-slip）
   ├─ KV：IKvStore 接口 + SQLite 后端（互斥串行、持久化）+ 纯内存后端（降级用）
+  ├─ 数据库与迁移：ISqliteDatabase 连接抽象 + 带 ? 绑定参数的 exec/execute/query；
+  │                runMigrations 版本化 schema 迁移（每条独立事务、失败回滚停止、幂等）；
+  │                SqlValue 五类存储值 + SqlQuery 轻量查询构造器（SQLite 关闭时走桩）
+  ├─ 缓存：TtlLruCache<K,V> 线程安全泛型 TTL-LRU（容量淘汰 + 惰性过期，纯标准库零依赖）
   ├─ 系统集成：runProcess（子进程重定向/超时/取消）/ IFileWatcher（文件变化监听）
   ├─ 崩溃捕获：installCrashHandler（Windows unhandled exception + MiniDump；POSIX signal + backtrace）
   ├─ 密码学：SHA-256 / HMAC-SHA256 / AES-256-GCM / 安全随机 / secureErase（mbedTLS 后端，公开 API 零第三方符号）
@@ -192,6 +196,9 @@ ctest --test-dir build --output-on-failure
 - `test_network_lifecycle.cpp`：插件通过 `PluginContext` 使用注入日志；依赖缺失时返回 false 而非崩溃
 - `test_crypto.cpp`：SHA-256 / HMAC-SHA256 已知向量、AES-256-GCM 往返与篡改/错密钥拒绝、安全随机、secureClear（mbedTLS 关闭时走桩分支）
 - `test_key_vault.cpp`：内存 CRUD；文件保险箱持久化/重开、错主密钥与篡改不可解（mbedTLS 关闭时走桩分支）
+- `test_sqlite_database.cpp`：ISqliteDatabase 连接/DDL/带参执行、int/double/text/blob/null 五类存储读写、错误处理；SqlQuery 构造器拼装与数据库往返；KV 共享同一连接（SQLite 关闭时走桩分支）
+- `test_migration.cpp`：版本化迁移应用、幂等重跑、乱序输入按版本排序、失败回滚并停止、多语句 upSql（SQLite 关闭时走桩分支）
+- `test_ttl_cache.cpp`：TTL-LRU 命中/过期/容量淘汰/访问顺序刷新/单条 TTL 覆盖/并发（纯标准库，无 SQLite 也运行）
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 

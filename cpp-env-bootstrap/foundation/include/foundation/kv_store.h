@@ -9,6 +9,8 @@
 
 namespace appfw {
 
+class ISqliteDatabase;  // 前置声明：避免 kv_store.h 传递引入 sqlite_database.h
+
 struct KvEntry { std::string key; std::string value; };
 
 class APPFW_API IKvStore {
@@ -29,6 +31,11 @@ class APPFW_API IKvStore {
 // SQLite 后端：打开/建库失败返回 nullptr 且 error 有值。
 // 内部用互斥量串行化，支持多线程调用；表结构 kv(key TEXT PRIMARY KEY, value TEXT NOT NULL)。
 APPFW_API std::unique_ptr<IKvStore> createSqliteKvStore(const std::string& path,
+                                                        Error& error);
+
+// 复用已有数据库连接（不接管句柄所有权），kv 表按需创建。
+// db 必须比返回的 store 存活更久；关闭 SQLite 时返回 nullptr 并报 disabled。
+APPFW_API std::unique_ptr<IKvStore> createSqliteKvStore(ISqliteDatabase& db,
                                                         Error& error);
 
 // 纯内存后端（无第三方依赖，始终可用）：用于测试或产品降级。

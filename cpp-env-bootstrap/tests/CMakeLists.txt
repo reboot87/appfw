@@ -54,6 +54,21 @@ target_link_libraries(test_key_vault PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_key_vault)
 
+add_executable(test_sqlite_database test_sqlite_database.cpp)
+target_link_libraries(test_sqlite_database PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_sqlite_database)
+
+add_executable(test_migration test_migration.cpp)
+target_link_libraries(test_migration PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_migration)
+
+add_executable(test_ttl_cache test_ttl_cache.cpp)
+target_link_libraries(test_ttl_cache PRIVATE
+  foundation::foundation project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_ttl_cache)
+
 add_executable(test_ai test_ai.cpp)
 target_link_libraries(test_ai PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)

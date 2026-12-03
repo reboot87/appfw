@@ -1,7 +1,9 @@
 #include <foundation/kv_store.h>
+#include <foundation/sqlite_database.h>
 
 #ifdef APPFW_HAS_SQLITE
 #include <sqlite3.h>
+#include "sqlite_handle.h"
 #endif
 
 #include <filesystem>
@@ -22,12 +24,13 @@ const char* textPtr(std::string_view value) {
 
 class SqliteKvStore final : public IKvStore {
  public:
-  explicit SqliteKvStore(sqlite3* db) : db_(db) {}
+  SqliteKvStore(sqlite3* db, bool owns) : db_(db), owns_(owns) {}
   ~SqliteKvStore() override {
-    if (db_ != nullptr) {
+    // 仅在独占连接时关闭句柄；共享连接（owns_=false）的生命周期归 ISqliteDatabase。
+    if (owns_ && db_ != nullptr) {
       sqlite3_close(db_);
-      db_ = nullptr;
     }
+    db_ = nullptr;
   }
 
   bool put(std::string_view key, std::string_view value, Error& error) override {
@@ -189,6 +192,7 @@ class SqliteKvStore final : public IKvStore {
  private:
   mutable std::mutex mutex_;
   sqlite3* db_ = nullptr;
+  bool owns_ = true;
 };
 
 }  // namespace
@@ -226,12 +230,42 @@ std::unique_ptr<IKvStore> createSqliteKvStore(const std::string& path,
     return nullptr;
   }
   sqlite3_free(message);
-  return std::make_unique<SqliteKvStore>(db);
+  return std::make_unique<SqliteKvStore>(db, true);
+}
+
+std::unique_ptr<IKvStore> createSqliteKvStore(ISqliteDatabase& db,
+                                              Error& error) {
+  sqlite3* handle = internal::dbHandle(db);
+  if (handle == nullptr) {
+    error = Error{"sqlite: cannot obtain database handle"};
+    return nullptr;
+  }
+  char* message = nullptr;
+  const int rc = sqlite3_exec(
+      handle,
+      "CREATE TABLE IF NOT EXISTS kv("
+      "key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+      nullptr, nullptr, &message);
+  if (rc != SQLITE_OK) {
+    error = Error{std::string("sqlite: cannot initialize table: ") +
+                  (message != nullptr ? message : sqlite3_errmsg(handle))};
+    sqlite3_free(message);
+    return nullptr;
+  }
+  sqlite3_free(message);
+  // 不接管句柄所有权：db 必须比该 store 存活更久。
+  return std::make_unique<SqliteKvStore>(handle, false);
 }
 
 #else  // 桩：无 SQLite，功能不可用但保证可编译。
 
 std::unique_ptr<IKvStore> createSqliteKvStore(const std::string& /*path*/,
+                                              Error& error) {
+  error = Error{"SQLite support is disabled"};
+  return nullptr;
+}
+
+std::unique_ptr<IKvStore> createSqliteKvStore(ISqliteDatabase& /*db*/,
                                               Error& error) {
   error = Error{"SQLite support is disabled"};
   return nullptr;

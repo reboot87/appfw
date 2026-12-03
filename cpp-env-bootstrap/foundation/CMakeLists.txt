@@ -23,6 +23,8 @@ add_library(foundation SHARED
   src/compression.cpp
   src/kv_store.cpp
   src/sqlite_kv_store.cpp
+  src/sqlite_database.cpp
+  src/sqlite_migration.cpp
   src/crash_handler.cpp
   src/ai.cpp
   src/crypto.cpp
