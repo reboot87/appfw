@@ -1,5 +1,6 @@
 #include <core/application.h>
 #include <core/core_api.h>
+#include <core/stop_token.h>
 #include <foundation/crash_handler.h>
 #include <foundation/log.h>
 #include <foundation/log_scope.h>
@@ -36,6 +37,9 @@ int main(int argc, char** argv) {
     std::cerr << "warning: crash handler disabled: " << crashError.message
               << "\n";
   }
+
+  // 安装优雅停止信号处理（Ctrl-C / SIGTERM → requestStop）；幂等，失败不致命。
+  appfw::installStopSignalHandler();
 
   // 入口处组装依赖：先配置，再由配置决定日志实现
   appfw::MapConfig config;

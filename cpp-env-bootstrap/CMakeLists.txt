@@ -57,6 +57,7 @@ add_library(core SHARED
   core/src/application.cpp
   core/src/cli.cpp
   core/src/plugin_loader.cpp
+  core/src/stop_token.cpp
 )
 add_library(core::core ALIAS core)
 target_include_directories(core

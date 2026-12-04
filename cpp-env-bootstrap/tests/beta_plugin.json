@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "beta",
   "version": "1.0.0",
-  "api_version": 1,
+  "api_version": 2,
   "description": "load-order test plugin (depends on alpha)",
   "dependencies": ["alpha"],
   "provides": [],

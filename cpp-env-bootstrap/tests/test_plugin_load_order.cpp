@@ -23,6 +23,13 @@ static std::vector<std::string> readNonEmptyLines(const std::string& path) {
   return out;
 }
 
+static size_t indexOf(const std::vector<std::string>& v, const std::string& needle) {
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (v[i] == needle) return i;
+  }
+  return std::string::npos;
+}
+
 static bool isPluginExt(const std::string& ext) {
   return ext == ".dll" || ext == ".so" || ext == ".dylib";
 }
@@ -81,9 +88,25 @@ TEST(PluginLoadOrder, DependenciesInitializeBeforeDependents) {
   EXPECT_EQ(rc, 0);
 
   const auto lines = readNonEmptyLines(order_file);
-  ASSERT_EQ(lines.size(), 2u) << "expected exactly alpha then beta in order file";
-  EXPECT_EQ(lines[0], "alpha");
-  EXPECT_EQ(lines[1], "beta");
+  // 每个插件各记三个阶段：init / shutdown / destroy（V3-5 起记录全生命周期）。
+  ASSERT_EQ(lines.size(), 6u) << "expected 6 lifecycle markers";
+  const size_t aInit = indexOf(lines, "alpha:init");
+  const size_t bInit = indexOf(lines, "beta:init");
+  const size_t aShut = indexOf(lines, "alpha:shutdown");
+  const size_t bShut = indexOf(lines, "beta:shutdown");
+  const size_t aDestroy = indexOf(lines, "alpha:destroy");
+  const size_t bDestroy = indexOf(lines, "beta:destroy");
+  EXPECT_NE(aInit, std::string::npos); EXPECT_NE(bInit, std::string::npos);
+  EXPECT_NE(aShut, std::string::npos); EXPECT_NE(bShut, std::string::npos);
+  EXPECT_NE(aDestroy, std::string::npos); EXPECT_NE(bDestroy, std::string::npos);
+  // 初始化：被依赖方 alpha 先于依赖方 beta
+  EXPECT_LT(aInit, bInit);
+  // shutdown / destroy 逆序：依赖方 beta 先于被依赖方 alpha
+  EXPECT_LT(bShut, aShut);
+  EXPECT_LT(bDestroy, aDestroy);
+  // destroy 发生在 shutdown 之后
+  EXPECT_LT(aShut, aDestroy);
+  EXPECT_LT(bShut, bDestroy);
 
   fs::remove_all(tmp, ec);
 }

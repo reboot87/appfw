@@ -95,6 +95,12 @@ target_link_libraries(test_cli PRIVATE
   core::core project_options project_sanitizers GTest::gtest_main)
 gtest_discover_tests(test_cli)
 
+# V3-5: 进程级优雅停止令牌（仅依赖 core，stub 构建也会跑）
+add_executable(test_stop_token test_stop_token.cpp)
+target_link_libraries(test_stop_token PRIVATE
+  core::core project_options project_sanitizers GTest::gtest_main)
+gtest_discover_tests(test_stop_token)
+
 add_executable(test_ai test_ai.cpp)
 target_link_libraries(test_ai PRIVATE
   foundation::foundation project_options project_sanitizers GTest::gtest_main)
@@ -196,4 +202,13 @@ if(APPFW_USE_NLOHMANN)
     APPFW_FAKE_PLUGIN_DIR="$<TARGET_FILE_DIR:plugin_alpha>")
   add_dependencies(test_plugin_load_order plugin_alpha plugin_beta)
   gtest_discover_tests(test_plugin_load_order)
+
+  # V3-5: foreground 运行中停止 → 完整 init/shutdown/destroy 生命周期 + 逆序 destroy
+  add_executable(test_plugin_destroy test_plugin_destroy.cpp)
+  target_link_libraries(test_plugin_destroy PRIVATE
+    core::core project_options project_sanitizers GTest::gtest_main)
+  target_compile_definitions(test_plugin_destroy PRIVATE
+    APPFW_FAKE_PLUGIN_DIR="$<TARGET_FILE_DIR:plugin_alpha>")
+  add_dependencies(test_plugin_destroy plugin_alpha plugin_beta)
+  gtest_discover_tests(test_plugin_destroy)
 endif()

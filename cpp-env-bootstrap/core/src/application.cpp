@@ -2,6 +2,7 @@
 #include <core/cli.h>
 #include <core/core_api.h>
 #include <core/plugin_loader.h>
+#include <core/stop_token.h>
 #include <foundation/plugin.h>
 #include <foundation/plugin_manifest.h>
 #include <foundation/service_registry.h>
@@ -17,6 +18,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <chrono>
+#include <thread>
 
 namespace appfw {
 
@@ -125,8 +128,8 @@ std::string join(const std::vector<std::string>& v, const char* sep) {
 // ---- Application：依赖通过构造注入 ----
 class Application {
 public:
-  Application(appfw::ILogger& logger, appfw::IConfig& config)
-    : logger_(logger), config_(config), loader_(logger) {}
+  Application(appfw::ILogger& logger, appfw::IConfig& config, bool foreground = false)
+    : logger_(logger), config_(config), loader_(logger), foreground_(foreground) {}
 
   int runLifecycle() {
     logger_.info(std::string("App v") + appVersion() + " (" + gitCommitHash() + ")");
@@ -243,13 +246,16 @@ public:
         } else {
           pluginLog->error("plugin initialize failed");
           try { plugin->shutdown(); } catch (...) {}
+          try { plugin->destroy(); } catch (...) {}
         }
       } catch (const std::exception& e) {
         pluginLog->error(std::string("plugin initialize exception: ") + e.what());
         try { plugin->shutdown(); } catch (...) {}
+        try { plugin->destroy(); } catch (...) {}
       } catch (...) {
         pluginLog->error("plugin initialize threw non-standard exception");
         try { plugin->shutdown(); } catch (...) {}
+        try { plugin->destroy(); } catch (...) {}
       }
     }
     PluginRegistry::instance().setCurrentPlugin("");
@@ -259,12 +265,26 @@ public:
       bus->flush();
     }
 
+    // ---- 阶段 5.5：foreground 模式阻塞运行，直到收到停止请求 ----
+    if (foreground_) {
+      logger_.info("running in foreground, waiting for stop signal (Ctrl-C / SIGTERM) ...");
+      while (!isStopRequested()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      logger_.info("stop requested, shutting down ...");
+    }
+
     // ---- 阶段 6：shutdown（逆初始化顺序：先关依赖方，再关被依赖方）----
     logger_.info("shutdown phase");
     for (auto it = plugins_.rbegin(); it != plugins_.rend(); ++it) {
       try { (*it)->shutdown(); } catch (...) {}
     }
-    logger_.info("shutdown done, clearing plugins...");
+    // ---- 阶段 6.5：destroy（逆序；在析构前、DLL 仍在内存时执行）----
+    logger_.info("destroy phase");
+    for (auto it = plugins_.rbegin(); it != plugins_.rend(); ++it) {
+      try { (*it)->destroy(); } catch (...) {}
+    }
+    logger_.info("destroy done, clearing plugins...");
     plugins_.clear();    // 先析构所有 IPlugin（虚表还在 DLL 里）
     logger_.info("plugins cleared");
 
@@ -282,6 +302,7 @@ private:
   appfw::IConfig& config_;
   PluginLoader loader_;                              // 必须在 plugins_ 之后析构
   std::vector<std::unique_ptr<IPlugin>> plugins_;
+  bool foreground_ = false;
 };
 
 // list-plugins：扫描 *.json 清单，不加载 DLL
@@ -336,9 +357,13 @@ static int cmdListPlugins(const std::vector<std::string>& args, ILogger& logger,
 
 int runApplication(int argc, char** argv, appfw::ILogger& logger, appfw::IConfig& config) {
   CliApp cli;
-  cli.registerCommand("run", "run the application (default)",
-    [&](const std::vector<std::string>&, ILogger&) {
-      Application app(logger, config);
+  cli.registerCommand("run", "run the application (default; --foreground/-f to block until stop)",
+    [&](const std::vector<std::string>& args, ILogger&) {
+      bool foreground = config.getBool("app.foreground", false);
+      for (const auto& a : args) {
+        if (a == "--foreground" || a == "-f") foreground = true;
+      }
+      Application app(logger, config, foreground);
       return app.runLifecycle();
     });
   cli.registerCommand("version", "print version information",

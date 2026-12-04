@@ -154,7 +154,9 @@ bool initialize(const appfw::PluginContext& ctx) override {
 
 `withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `appfw::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
 
-**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件可在 DLL 同级放置 `<name>_plugin.json` 清单（`name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`），宿主在 `LoadLibrary` 前读取：声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝加载（版本协商）；所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖，宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 逆序）。`list-plugins` 只读清单、不加载 DLL。
+**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件可在 DLL 同级放置 `<name>_plugin.json` 清单（`name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`），宿主在 `LoadLibrary` 前读取：声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝加载（版本协商）；所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖，宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 与 destroy 均逆序）。`list-plugins` 只读清单、不加载 DLL。当前 `kPluginApiVersion = 2`（V3-5 给 `IPlugin` 增加了 `destroy()` 虚函数，vtable 布局变化，旧 v1 插件会被版本协商拒绝）。
+
+**插件生命周期（V3-5）**：`initialize → 运行 → shutdown → destroy → 析构`。`destroy()` 在 `shutdown()` 之后、插件对象析构之前、DLL 仍在内存时调用（逆序），用于释放在 `initialize` 中获取、不宜在 `shutdown` 释放的资源；宿主保证对每个成功创建的插件恰好调用一次 `destroy()`（含初始化失败回滚路径）。`run`（默认）跑完生命周期立即退出；`app run --foreground` / `app run -f`（或配置 `app.foreground=true`）会在发布 `app.ready` 后阻塞，直到收到 Ctrl-C / SIGTERM（Windows 还含控制台关闭/中断事件）触发优雅停止：依次执行 shutdown → destroy → 析构，退出码 0。停止请求通过进程级 `appfw::requestStop()` 原子标志传播，信号处理器只做原子写，保持异步信号安全。
 
 ### 2.2 构建产物
 
@@ -206,7 +208,9 @@ ctest --test-dir build --output-on-failure
 - `test_plugin_manifest.cpp`：外部插件清单 JSON 解析——必填 `name`/`version`、可选字段默认值、非法根/缺字段/坏 JSON 拒绝；nlohmann 关闭时走桩分支
 - `test_plugin_ordering.cpp`：`PluginRegistry::topologicalOrder()` 拓扑排序——依赖先于依赖方、同层字母序平局、缺失依赖与成环进入 `skipped`（附原因）、自依赖忽略、跨调用确定性
 - `test_cli.cpp`：`CliApp` 子命令分发——默认 `run`、显式命令透传剩余参数、未知命令返回 2、`-h`/`--help`/`help` 返回 0
-- `test_plugin_load_order.cpp` + `fake_plugins/{alpha,beta}_plugin`：端到端——扫描→读清单→版本协商→按依赖拓扑排序→能力校验→按序初始化，断言被依赖方（alpha）先于依赖方（beta）初始化
+- `test_plugin_load_order.cpp` + `fake_plugins/{alpha,beta}_plugin`：端到端——扫描→读清单→版本协商→按依赖拓扑排序→能力校验→按序初始化，断言被依赖方（alpha）先于依赖方（beta）初始化；同时断言 shutdown/destroy 逆序、且 destroy 发生在 shutdown 之后（V3-5）
+- `test_plugin_destroy.cpp`：foreground 运行中由独立线程触发 `requestStop()`，断言完整 init→shutdown→destroy 生命周期、逆序 destroy、退出码 0（V3-5）
+- `test_stop_token.cpp`：`requestStop()`/`isStopRequested()`/`resetStopForTesting()` 语义与 `installStopSignalHandler()` 幂等性（V3-5）
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "network",
   "version": "1.0.0",
-  "api_version": 1,
+  "api_version": 2,
   "description": "HTTP/WebSocket client demo plugin (subscribes to app.ready)",
   "dependencies": [],
   "provides": [],
