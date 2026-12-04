@@ -69,3 +69,23 @@ jobs:
         run: cmake --build build-e2e --config Release --parallel
       - name: E2E
         run: ctest --test-dir build-e2e ${{ matrix.config }} -L e2e --output-on-failure --timeout 180
+
+  # V3-7: 性能基准 job —— 独立于主流水线，非阻塞（性能抖动不应拦合并），
+  # 只构建 benchmark 目标并跑 CTest LABELS=benchmark，结果 JSON 作为 artifact 留存。
+  benchmark:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Configure
+        run: cmake -S . -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_BENCHMARK=ON
+      - name: Build
+        run: cmake --build build-bench --parallel
+      - name: Benchmark
+        run: ctest --test-dir build-bench -L benchmark --output-on-failure --timeout 300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-json
+          path: build-bench/bench-results/*.json

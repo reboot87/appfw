@@ -213,6 +213,14 @@ ctest --test-dir build --output-on-failure
 - `test_stop_token.cpp`：`requestStop()`/`isStopRequested()`/`resetStopForTesting()` 语义与 `installStopSignalHandler()` 幂等性（V3-5）
 - `test_app_e2e.cpp`（V3-6，`e2e`）：用 `runProcess` 拉起真实 `app.exe` 子进程，验证 `version` 输出 `Plugin API version: 2`、`list-plugins` 列出 `network (api 2)`、`run` 走完加载→就绪→shutdown→destroy 全链路并退出 0、`api_version:1` 清单被拒绝、未知命令退出码 2
 - `test_rpc_e2e.cpp` + `rpc_probe.cpp`（V3-6，`e2e`）：真实跨进程 RPC——`rpc_probe server` 跑在独立 OS 进程（命名管道 / Unix socket），测试进程做 client，断言 `add{a,b}` 跨进程往返结果，再 `call("quit")` 让 server 优雅退出并断言退出码 0（区别于 `test_rpc_transport` 的同进程双端点）
+- `bench/bench_event_bus.cpp`（`benchmark`）：EventBus publish / flush / 多 handler / 多 topic / 并发 publish / handler work
+- `bench/bench_ttl_cache.cpp`（`benchmark`）：TTL-LRU 命中 / 未命中 / 容量淘汰 / 过期清除 / 读写混合扫参
+- `bench/bench_task_queue.cpp`（`benchmark`）：TaskQueue push/pop 与批量吞吐、ThreadPool submit 往返与批量等待
+- `bench/bench_json_rpc.cpp`（`benchmark`）：已解析 json 的 dispatcher 分发、method-not-found、notification
+- `bench/bench_rpc_codec.cpp`（`benchmark`）：NDJSON 文本 `handle()` 全链路（parse→dispatch→dump）
+- `bench/bench_kv_store.cpp`（`benchmark`）：内存后端 put/get/list；SQLite 后端 put/get（编译期门控）
+- `bench/bench_crypto.cpp`（`benchmark`）：SHA-256 / HMAC-SHA256 / AES-256-GCM 加解密（mbedTLS 门控）
+- `bench/bench_compression.cpp`（`benchmark`）：gzip 压缩/解压，可压缩与伪随机数据（zlib 门控）
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 
@@ -237,7 +245,7 @@ ctest --test-dir build-asan --output-on-failure
 | 插件生命周期测试 | ✅ | 插件加载 / 初始化 / shutdown / destroy 顺序与幂等 |
 | 集成测试 | ✅ | 进程内多组件协作或本地回环网络（RPC / HTTP / WebSocket / 插件加载） |
 | 端到端测试 | ✅ | 真实子进程（`app.exe` / `rpc_probe`）或外部客户端（Node） |
-| 基准测试 | — | 待补（Google Benchmark） |
+| 基准测试 | ✅ | Google Benchmark，8 个可执行文件，`ctest -L benchmark` |
 
 V3-6 起用 CTest `LABELS` 分层，可按层选择运行（不带 `-L` 仍跑全量）：
 
@@ -245,9 +253,24 @@ V3-6 起用 CTest `LABELS` 分层，可按层选择运行（不带 `-L` 仍跑�
 ctest --test-dir build -L unit          # 仅单元测试
 ctest --test-dir build -L integration   # 集成测试
 ctest --test-dir build -L e2e           # 端到端测试（含真实子进程，超时建议放宽）
+ctest --test-dir build -L benchmark     # 性能基准（需先 -DBUILD_BENCHMARK=ON 构建）
 ```
 
-CI 中 `e2e` job 只跑 `-L e2e` 并放宽超时；`build-test` / `sanitize` 仍全量跑，保证无漏。
+CI 中 `e2e` job 只跑 `-L e2e` 并放宽超时；`build-test` / `sanitize` 仍全量跑，保证无漏；`benchmark` job 独立、非阻塞，只构建基准并上传 JSON。
+
+**基准构建与运行**（`BUILD_BENCHMARK` 默认 OFF，不影响普通构建）：
+
+```bash
+cmake -S . -B build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_BENCHMARK=ON
+cmake --build build-bench --parallel
+ctest --test-dir build-bench -L benchmark --output-on-failure
+# 结果 JSON：build-bench/bench-results/*.json（ctest 每次都会重写）
+
+# 单目标细跑 / 多轮取稳定值
+build-bench/bin/bench_json_rpc --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
+```
+
+基线不做自动阈值判定（CI 硬件抖动会制造误报），退化靠对比 JSON 中 `.benchmarks[].real_time` 人工确认。
 
 ---
 

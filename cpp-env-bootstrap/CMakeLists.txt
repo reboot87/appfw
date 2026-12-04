@@ -106,8 +106,11 @@ endif()
 option(BUILD_TESTING "Build the testing tree" ON)
 option(BUILD_BENCHMARK "Build benchmark executables" OFF)
 
-if(BUILD_TESTING)
+if(BUILD_TESTING OR BUILD_BENCHMARK)
   enable_testing()
+endif()
+
+if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
 
