@@ -43,3 +43,29 @@ jobs:
         run: cmake --build build-asan --parallel
       - name: Test with sanitizers
         run: ctest --test-dir build-asan --output-on-failure
+
+  # V3-6: 端到端测试分层 job —— 只跑 CTest LABELS=e2e 的用例（真实子进程 / 外部客户端），
+  # 超时放宽到 180s。现有 build-test / sanitize 仍全量跑，保证无漏。
+  e2e:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            generator: "Visual Studio 17 2022"
+            arch: -A x64
+            config: -C Release
+          - os: ubuntu-latest
+            generator: "Unix Makefiles"
+            arch: ""
+            config: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Configure
+        run: cmake -S . -B build-e2e -G "${{ matrix.generator }}" ${{ matrix.arch }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-e2e --config Release --parallel
+      - name: E2E
+        run: ctest --test-dir build-e2e ${{ matrix.config }} -L e2e --output-on-failure --timeout 180

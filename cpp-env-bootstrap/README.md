@@ -211,6 +211,8 @@ ctest --test-dir build --output-on-failure
 - `test_plugin_load_order.cpp` + `fake_plugins/{alpha,beta}_plugin`：端到端——扫描→读清单→版本协商→按依赖拓扑排序→能力校验→按序初始化，断言被依赖方（alpha）先于依赖方（beta）初始化；同时断言 shutdown/destroy 逆序、且 destroy 发生在 shutdown 之后（V3-5）
 - `test_plugin_destroy.cpp`：foreground 运行中由独立线程触发 `requestStop()`，断言完整 init→shutdown→destroy 生命周期、逆序 destroy、退出码 0（V3-5）
 - `test_stop_token.cpp`：`requestStop()`/`isStopRequested()`/`resetStopForTesting()` 语义与 `installStopSignalHandler()` 幂等性（V3-5）
+- `test_app_e2e.cpp`（V3-6，`e2e`）：用 `runProcess` 拉起真实 `app.exe` 子进程，验证 `version` 输出 `Plugin API version: 2`、`list-plugins` 列出 `network (api 2)`、`run` 走完加载→就绪→shutdown→destroy 全链路并退出 0、`api_version:1` 清单被拒绝、未知命令退出码 2
+- `test_rpc_e2e.cpp` + `rpc_probe.cpp`（V3-6，`e2e`）：真实跨进程 RPC——`rpc_probe server` 跑在独立 OS 进程（命名管道 / Unix socket），测试进程做 client，断言 `add{a,b}` 跨进程往返结果，再 `call("quit")` 让 server 优雅退出并断言退出码 0（区别于 `test_rpc_transport` 的同进程双端点）
 
 新增 `scripts/check-layers.ps1`：分层守卫——断言 foundation 不反向依赖 core、且第三方符号/头只出现在 foundation 内部（core/插件/产品/测试零第三方引用）。
 
@@ -227,15 +229,25 @@ ctest --test-dir build-asan --output-on-failure
 
 > Windows + MSVC 支持 `/fsanitize=address`（ASan），但 UBSan/TSan 主要靠 GCC/Clang。CI 里用 ubuntu-latest 跑 sanitizer  job。
 
-### 3.3 测试体系分层（目标）
+### 3.3 测试体系分层
 
-| 层级 | 当前脚手架 | 后续补齐 |
+| 层级 | 状态 | 说明 |
 |---|---|---|
-| 单元测试 | ✅ | — |
-| 插件生命周期测试 | ✅ | — |
-| 集成测试 | — | 待补 |
-| 端到端测试 | — | 待补 |
+| 单元测试 | ✅ | 进程内单组件，无网络 / 无子进程 |
+| 插件生命周期测试 | ✅ | 插件加载 / 初始化 / shutdown / destroy 顺序与幂等 |
+| 集成测试 | ✅ | 进程内多组件协作或本地回环网络（RPC / HTTP / WebSocket / 插件加载） |
+| 端到端测试 | ✅ | 真实子进程（`app.exe` / `rpc_probe`）或外部客户端（Node） |
 | 基准测试 | — | 待补（Google Benchmark） |
+
+V3-6 起用 CTest `LABELS` 分层，可按层选择运行（不带 `-L` 仍跑全量）：
+
+```bash
+ctest --test-dir build -L unit          # 仅单元测试
+ctest --test-dir build -L integration   # 集成测试
+ctest --test-dir build -L e2e           # 端到端测试（含真实子进程，超时建议放宽）
+```
+
+CI 中 `e2e` job 只跑 `-L e2e` 并放宽超时；`build-test` / `sanitize` 仍全量跑，保证无漏。
 
 ---
 
