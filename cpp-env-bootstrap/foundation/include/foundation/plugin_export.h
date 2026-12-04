@@ -68,3 +68,49 @@
 #define APPFW_PLUGIN_REG_11(C,N,V,d1,d2,d3,d4,d5,d6,d7,d8) APPFW_PLUGIN_REG_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6,d7,d8}))
 
 #define PLUGIN_REGISTER(...) APPFW_PLUGIN_REG_DISPATCH(__VA_ARGS__)
+
+// ========== 多插件 DLL 注册（一个 DLL 注册多个插件） ==========
+//
+// PLUGIN_REGISTER 每个 DLL 只能用一次（它定义 appfw_plugin_entry）。
+// 若一个 DLL 要注册多个插件，用下面三个宏包出一个 entry 函数：
+//
+//   PLUGIN_ENTRY_BEGIN()
+//     PLUGIN_ENTRY_ADD(AlphaPlugin, "alpha", "1.0.0")
+//     PLUGIN_ENTRY_ADD(BetaPlugin,  "beta",  "1.0.0", "alpha")
+//   PLUGIN_ENTRY_END()
+//
+// 依赖写法与 PLUGIN_REGISTER 完全一致（0~8 个）。内部同样用计数分发，
+// 规避 -Wpedantic 对变参宏零实参的告警，保证 -Werror 编译通过。
+// 与 PLUGIN_REGISTER 互斥：同一个 DLL 只能选其一（都展开为 appfw_plugin_entry 会重复定义）。
+
+#define PLUGIN_ENTRY_BEGIN() \
+  extern "C" PLUGIN_ENTRY_API void appfw_plugin_entry() {
+
+#define APPFW_ENTRY_ADD_IMPL(Class, Name, Ver, VecInit) \
+  appfw::PluginRegistry::instance().registerFactory( \
+    Name, Ver, VecInit, \
+    []() -> std::unique_ptr<appfw::IPlugin> { return std::make_unique<Class>(); });
+
+#define APPFW_ENTRY_ADD_DISPATCH(...) APPFW_GET_MACRO(__VA_ARGS__, \
+  APPFW_ENTRY_ADD_12, APPFW_ENTRY_ADD_11, APPFW_ENTRY_ADD_10, APPFW_ENTRY_ADD_9, \
+  APPFW_ENTRY_ADD_8,  APPFW_ENTRY_ADD_7,  APPFW_ENTRY_ADD_6,  APPFW_ENTRY_ADD_5, \
+  APPFW_ENTRY_ADD_4,  APPFW_ENTRY_ADD_3,  APPFW_ENTRY_ADD_2,  APPFW_ENTRY_ADD_1, \
+  ~)(__VA_ARGS__)
+
+#define APPFW_ENTRY_ADD_1(...)  static_assert(false, "PLUGIN_ENTRY_ADD: missing Name and Version arguments")
+#define APPFW_ENTRY_ADD_2(...)  static_assert(false, "PLUGIN_ENTRY_ADD: missing Version argument")
+#define APPFW_ENTRY_ADD_12(...) static_assert(false, "PLUGIN_ENTRY_ADD: at most 8 dependencies are supported")
+
+#define APPFW_ENTRY_ADD_3(C,N,V)                          APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{}))
+#define APPFW_ENTRY_ADD_4(C,N,V,d1)                       APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1}))
+#define APPFW_ENTRY_ADD_5(C,N,V,d1,d2)                    APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2}))
+#define APPFW_ENTRY_ADD_6(C,N,V,d1,d2,d3)                 APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3}))
+#define APPFW_ENTRY_ADD_7(C,N,V,d1,d2,d3,d4)              APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4}))
+#define APPFW_ENTRY_ADD_8(C,N,V,d1,d2,d3,d4,d5)           APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5}))
+#define APPFW_ENTRY_ADD_9(C,N,V,d1,d2,d3,d4,d5,d6)        APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6}))
+#define APPFW_ENTRY_ADD_10(C,N,V,d1,d2,d3,d4,d5,d6,d7)    APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6,d7}))
+#define APPFW_ENTRY_ADD_11(C,N,V,d1,d2,d3,d4,d5,d6,d7,d8) APPFW_ENTRY_ADD_IMPL(C,N,V,(std::vector<std::string>{d1,d2,d3,d4,d5,d6,d7,d8}))
+
+#define PLUGIN_ENTRY_ADD(...) APPFW_ENTRY_ADD_DISPATCH(__VA_ARGS__)
+
+#define PLUGIN_ENTRY_END() }

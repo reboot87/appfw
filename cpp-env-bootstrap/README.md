@@ -154,7 +154,7 @@ bool initialize(const appfw::PluginContext& ctx) override {
 
 `withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `appfw::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
 
-**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件可在 DLL 同级放置 `<name>_plugin.json` 清单（`name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`），宿主在 `LoadLibrary` 前读取：声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝加载（版本协商）；所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖，宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 与 destroy 均逆序）。`list-plugins` 只读清单、不加载 DLL。当前 `kPluginApiVersion = 2`（V3-5 给 `IPlugin` 增加了 `destroy()` 虚函数，vtable 布局变化，旧 v1 插件会被版本协商拒绝）。
+**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件 DLL 可在同级放置 `<name>_plugin.json` 清单，宿主在 `LoadLibrary` 前读取。清单有两种形态（二选一）：**单对象**（一个 DLL 一个插件，现状）或 `{"schema_version":1,"plugins":[...]}` **数组**（一个 DLL 多个插件，V3-8）。每个条目 `name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`。`schema_version` 缺省视为 1，当前仅支持 1；显式非整数或更高版本 → 该 DLL 拒绝加载（避免用旧语义误读新格式）。声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝：单条目清单拒绝整个 DLL，多条目清单只拒绝该条目、同 DLL 其余插件照常（V3-8）。所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖；**一个 DLL 注册多个插件**用 `PLUGIN_ENTRY_BEGIN()` / `PLUGIN_ENTRY_ADD(Class,"name","ver",deps...)` / `PLUGIN_ENTRY_END()`（V3-8，与 `PLUGIN_REGISTER` 互斥）。宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 与 destroy 均逆序）。`list-plugins` 只读清单、不加载 DLL，输出每条目的 `(schema N)` 与来源文件。当前 `kPluginApiVersion = 2`（V3-5 给 `IPlugin` 增加了 `destroy()` 虚函数，vtable 布局变化，旧 v1 插件会被版本协商拒绝）。
 
 **插件生命周期（V3-5）**：`initialize → 运行 → shutdown → destroy → 析构`。`destroy()` 在 `shutdown()` 之后、插件对象析构之前、DLL 仍在内存时调用（逆序），用于释放在 `initialize` 中获取、不宜在 `shutdown` 释放的资源；宿主保证对每个成功创建的插件恰好调用一次 `destroy()`（含初始化失败回滚路径）。`run`（默认）跑完生命周期立即退出；`app run --foreground` / `app run -f`（或配置 `app.foreground=true`）会在发布 `app.ready` 后阻塞，直到收到 Ctrl-C / SIGTERM（Windows 还含控制台关闭/中断事件）触发优雅停止：依次执行 shutdown → destroy → 析构，退出码 0。停止请求通过进程级 `appfw::requestStop()` 原子标志传播，信号处理器只做原子写，保持异步信号安全。
 
@@ -205,13 +205,14 @@ ctest --test-dir build --output-on-failure
 - `test_ttl_cache.cpp`：TTL-LRU 命中/过期/容量淘汰/访问顺序刷新/单条 TTL 覆盖/并发（纯标准库，无 SQLite 也运行）
 - `test_rpc_transport.cpp`：跨进程 RPC 传输（Windows 命名管道 / POSIX Unix 套接字），NDJSON 帧、`call`/`notify` 往返、`broadcastNotification` 多客户端送达、全双工；`rpcEndpoint` 地址解析。nlohmann 关闭时验证工厂返回 disabled（桩分支）
 - `test_rpc_bus_bridge.cpp`：`RpcBusBridge` 把 EventBus 与 RPC 连接桥接——对端 `bus.publish`→本地订阅、本地 publish→对端 `bus.event` 广播、多客户端、与普通 RPC 共存；`EventBus::subscribeAll` 通配订阅支撑转发
-- `test_plugin_manifest.cpp`：外部插件清单 JSON 解析——必填 `name`/`version`、可选字段默认值、非法根/缺字段/坏 JSON 拒绝；nlohmann 关闭时走桩分支
+- `test_plugin_manifest.cpp`：外部插件清单 JSON 解析——必填 `name`/`version`、可选字段默认值、非法根/缺字段/坏 JSON 拒绝；**`schema_version` 校验**（缺省=1、非整数/越界拒绝）、单对象与 `plugins` 数组多条目解析及二者互斥（V3-8）；nlohmann 关闭时走桩分支
 - `test_plugin_ordering.cpp`：`PluginRegistry::topologicalOrder()` 拓扑排序——依赖先于依赖方、同层字母序平局、缺失依赖与成环进入 `skipped`（附原因）、自依赖忽略、跨调用确定性
 - `test_cli.cpp`：`CliApp` 子命令分发——默认 `run`、显式命令透传剩余参数、未知命令返回 2、`-h`/`--help`/`help` 返回 0
 - `test_plugin_load_order.cpp` + `fake_plugins/{alpha,beta}_plugin`：端到端——扫描→读清单→版本协商→按依赖拓扑排序→能力校验→按序初始化，断言被依赖方（alpha）先于依赖方（beta）初始化；同时断言 shutdown/destroy 逆序、且 destroy 发生在 shutdown 之后（V3-5）
+- `test_plugin_multi.cpp` + `fake_plugins/multi_plugin` + `tests/multi_plugin.json`（V3-8）：一 DLL 多插件端到端——`multi_plugin.dll` 用 `PLUGIN_ENTRY_BEGIN/ADD/END` 注册 multi_a/multi_b（multi_b 依赖 multi_a），配 `plugins` 数组清单，断言两条目均初始化、multi_a 先于 multi_b、shutdown/destroy 逆序；并验证清单中某条目 `api_version` 不匹配时只跳过该条目、其余照常
 - `test_plugin_destroy.cpp`：foreground 运行中由独立线程触发 `requestStop()`，断言完整 init→shutdown→destroy 生命周期、逆序 destroy、退出码 0（V3-5）
 - `test_stop_token.cpp`：`requestStop()`/`isStopRequested()`/`resetStopForTesting()` 语义与 `installStopSignalHandler()` 幂等性（V3-5）
-- `test_app_e2e.cpp`（V3-6，`e2e`）：用 `runProcess` 拉起真实 `app.exe` 子进程，验证 `version` 输出 `Plugin API version: 2`、`list-plugins` 列出 `network (api 2)`、`run` 走完加载→就绪→shutdown→destroy 全链路并退出 0、`api_version:1` 清单被拒绝、未知命令退出码 2
+- `test_app_e2e.cpp`（V3-6，`e2e`）：用 `runProcess` 拉起真实 `app.exe` 子进程，验证 `version` 输出 `Plugin API version: 2`、`list-plugins` 列出 `network (api 2)`、`run` 走完加载→就绪→shutdown→destroy 全链路并退出 0、`api_version:1` 清单被拒绝、未知命令退出码 2；`list-plugins` 展示一个文件多条目与 `(schema 1)`（V3-8）
 - `test_rpc_e2e.cpp` + `rpc_probe.cpp`（V3-6，`e2e`）：真实跨进程 RPC——`rpc_probe server` 跑在独立 OS 进程（命名管道 / Unix socket），测试进程做 client，断言 `add{a,b}` 跨进程往返结果，再 `call("quit")` 让 server 优雅退出并断言退出码 0（区别于 `test_rpc_transport` 的同进程双端点）
 - `bench/bench_event_bus.cpp`（`benchmark`）：EventBus publish / flush / 多 handler / 多 topic / 并发 publish / handler work
 - `bench/bench_ttl_cache.cpp`（`benchmark`）：TTL-LRU 命中 / 未命中 / 容量淘汰 / 过期清除 / 读写混合扫参

@@ -20,10 +20,33 @@ struct PluginManifest {
   std::vector<std::string> requires_;   // JSON 键为 "requires"；字段名避开 C++20 关键字
 };
 
-// 从 JSON 文本解析清单。必填字段缺失或 JSON 非法返回 Error。
+// 一整个清单文件：文件级 schema_version + 一个或多个插件条目。
+// 单对象清单 → plugins.size()==1；含 "plugins" 数组 → N 条。
+// schema_version 缺省视为 1；显式非整数或超过支持的最大值 → 解析错误。
+struct PluginManifestFile {
+  int schema_version = 1;
+  std::vector<PluginManifest> plugins;
+};
+
+// 支持的最大 schema_version。未知更高版本必须拒绝（避免用旧语义误读新格式）。
+APPFW_API int manifestMaxSupportedSchemaVersion() noexcept;
+
+// 解析整份清单文本（单对象或 "plugins" 数组）。
+APPFW_API Result<PluginManifestFile> parsePluginManifestFile(const std::string& text);
+
+// 读取文件并解析整份清单。
+APPFW_API Result<PluginManifestFile> loadPluginManifestFile(const std::string& path);
+
+// 单条目语义：解析单对象清单；若文件含 0 或 >1 个条目则返回错误。
+// 兼容保留，内部委托 parsePluginManifestFile。
 APPFW_API Result<PluginManifest> parsePluginManifest(const std::string& text);
 
-// 读取文件并解析。文件不存在返回 Error（调用方据此判定"无清单"并回退到代码声明）。
+// 读取文件并解析（单条目语义）。文件不存在返回 Error
+// （调用方据此判定"无清单"并回退到代码声明）。
 APPFW_API Result<PluginManifest> loadPluginManifest(const std::string& path);
+
+// 解析错误是否由不支持/非法的 schema_version 引起。
+// 调用方据此决定「整 DLL 拒绝」而非降级为无清单（见 core/application.cpp）。
+APPFW_API bool isManifestSchemaVersionError(const Error& error) noexcept;
 
 } // namespace appfw

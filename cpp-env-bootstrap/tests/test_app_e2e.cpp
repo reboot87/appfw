@@ -65,6 +65,32 @@ TEST(AppE2E, ListPluginsShowsNetworkApi2) {
   EXPECT_TRUE(contains(out, "(api 2)")) << out;
 }
 
+TEST(AppE2E, ListPluginsShowsMultiEntryManifestAndSchema) {
+  fs::path tmp = fs::temp_directory_path() / "appfw-list-multi-e2e";
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  fs::create_directories(tmp, ec);
+  ASSERT_FALSE(ec) << ec.message();
+  std::ofstream(tmp / "multi_plugin.json")
+      << "{\n"
+         "  \"schema_version\": 1,\n"
+         "  \"plugins\": [\n"
+         "    {\"name\":\"multi_a\",\"version\":\"1.0.0\",\"api_version\":2},\n"
+         "    {\"name\":\"multi_b\",\"version\":\"1.0.0\",\"api_version\":2}\n"
+         "  ]\n"
+         "}\n";
+
+  auto res = runApp({"list-plugins", "--plugin-dir", tmp.string()});
+  ASSERT_TRUE(res.ok()) << res.error().message;
+  EXPECT_EQ(res.value().exitCode, 0);
+  const auto out = combined(res.value());
+  EXPECT_TRUE(contains(out, "multi_a")) << out;
+  EXPECT_TRUE(contains(out, "multi_b")) << out;
+  EXPECT_TRUE(contains(out, "(schema 1)")) << out;
+
+  fs::remove_all(tmp, ec);
+}
+
 TEST(AppE2E, RunExecutesFullLifecycle) {
   auto res = runApp({"run"});
   ASSERT_TRUE(res.ok()) << res.error().message;

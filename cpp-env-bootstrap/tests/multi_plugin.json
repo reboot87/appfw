@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "name": "multi_a",
+      "version": "1.0.0",
+      "api_version": 2,
+      "description": "multi-plugin DLL entry A (no dependencies)",
+      "dependencies": [],
+      "provides": [],
+      "requires": []
+    },
+    {
+      "name": "multi_b",
+      "version": "1.0.0",
+      "api_version": 2,
+      "description": "multi-plugin DLL entry B (depends on multi_a)",
+      "dependencies": ["multi_a"],
+      "provides": [],
+      "requires": []
+    }
+  ]
+}

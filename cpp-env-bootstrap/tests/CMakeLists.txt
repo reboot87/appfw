@@ -222,6 +222,16 @@ if(APPFW_USE_NLOHMANN)
     APPFW_FAKE_PLUGIN_DIR="$<TARGET_FILE_DIR:plugin_alpha>")
   add_dependencies(test_plugin_destroy plugin_alpha plugin_beta)
   appfw_gtest(test_plugin_destroy integration)
+
+  # V3-8: 一 DLL 多插件 + 数组清单端到端（multi_plugin.dll 注册 multi_a / multi_b）
+  add_core_plugin(multi fake_plugins/multi_plugin.cpp)
+  add_executable(test_plugin_multi test_plugin_multi.cpp)
+  target_link_libraries(test_plugin_multi PRIVATE
+    core::core project_options project_sanitizers GTest::gtest_main)
+  target_compile_definitions(test_plugin_multi PRIVATE
+    APPFW_FAKE_PLUGIN_DIR="$<TARGET_FILE_DIR:plugin_multi>")
+  add_dependencies(test_plugin_multi plugin_multi)
+  appfw_gtest(test_plugin_multi integration)
 endif()
 
 # V3-6: 真实跨进程 RPC 端到端 —— rpc_probe 在独立 OS 进程起 server，

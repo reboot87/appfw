@@ -33,12 +33,20 @@ namespace {
 // 宿主始终提供的内置能力
 const std::vector<std::string> kBuiltinCapabilities = {"service:core.event_bus"};
 
-// 扫描阶段的候选插件：DLL 路径 + 可选清单 + 是否被版本协商拒绝
+// 清单中的单个插件条目及其状态。
+struct ManifestEntry {
+  PluginManifest manifest;
+  bool rejected = false;          // 条目级拒绝（多插件清单中 api_version 不符等）
+  std::string reject_reason;
+};
+
+// 扫描阶段的候选插件：DLL 路径 + 一个或多个清单条目 + 整 DLL 是否被拒绝。
 struct PluginCandidate {
   std::string dll_path;
   std::string dll_name;
-  std::optional<PluginManifest> manifest;
-  bool rejected = false;
+  int schema_version = 1;
+  std::vector<ManifestEntry> manifests;   // 0..N；无清单为空
+  bool rejected = false;                  // 整 DLL 拒绝（schema 不支持 / 单条目 api 不符）
   std::string reject_reason;
   LoadResult load;
 };
@@ -91,18 +99,36 @@ std::vector<PluginCandidate> scanCandidates(const std::string& dir, ILogger& log
       }
     }
 #ifdef APPFW_HAS_NLOHMANN
-    auto mr = loadPluginManifest(mpath.string());
+    auto mr = loadPluginManifestFile(mpath.string());
     if (mr.ok()) {
-      c.manifest = std::move(mr.value());
-      if (c.manifest->api_version.has_value() &&
-          *c.manifest->api_version != kPluginApiVersion) {
-        c.rejected = true;
-        c.reject_reason =
-            "api_version mismatch (manifest=" + std::to_string(*c.manifest->api_version) +
-            ", host=" + std::to_string(kPluginApiVersion) + ")";
+      c.schema_version = mr.value().schema_version;
+      const bool isMulti = mr.value().plugins.size() > 1;
+      for (auto& m : mr.value().plugins) {
+        ManifestEntry e;
+        e.manifest = std::move(m);
+        if (e.manifest.api_version.has_value() &&
+            *e.manifest.api_version != kPluginApiVersion) {
+          const std::string reason =
+              "api_version mismatch (manifest=" + std::to_string(*e.manifest.api_version) +
+              ", host=" + std::to_string(kPluginApiVersion) + ")";
+          if (isMulti) {
+            // 多插件清单：只拒绝该条目，同 DLL 其他插件照常初始化
+            e.rejected = true;
+            e.reject_reason = reason;
+          } else {
+            // 单条目清单：保持整 DLL 拒绝（V3-4/V3-5 行为）
+            c.rejected = true;
+            c.reject_reason = reason;
+          }
+        }
+        c.manifests.push_back(std::move(e));
       }
+    } else if (isManifestSchemaVersionError(mr.error())) {
+      // schema 不支持 → 整 DLL 拒绝（不用旧语义误读新格式）
+      c.rejected = true;
+      c.reject_reason = mr.error().message;
     } else if (fs::exists(mpath, ec)) {
-      // 文件存在但解析失败 → warn，按无清单处理（向后兼容，不拒绝加载）
+      // 文件存在但解析失败（缺字段等）→ warn，按无清单处理（向后兼容，不拒绝加载）
       logger.warn("manifest parse failed [" + name + "]: " + mr.error().message +
                   " — loading without manifest metadata");
     }
@@ -162,26 +188,47 @@ public:
                    (rejected ? ", " + std::to_string(rejected) + " rejected" : ""));
     }
 
-    // ---- 阶段 3：按清单构建 name→manifest 映射 + 全局能力集 ----
+    // 条目级被拒绝的插件名（多插件清单中 api_version 不符）—— 初始化阶段跳过。
+    std::unordered_set<std::string> rejected_plugin_names;
+
+    // ---- 阶段 3：按清单条目构建 name→manifest 映射 + 全局能力集 ----
     std::unordered_map<std::string, PluginManifest> manifest_by_name;
     std::unordered_set<std::string> provided(kBuiltinCapabilities.begin(),
                                              kBuiltinCapabilities.end());
     for (auto& c : candidates) {
-      if (!c.manifest.has_value()) continue;
-      const auto& m = *c.manifest;
-      // 交叉核对：清单名是否与该 DLL 实际注册的插件名一致
-      if (c.load.success && !c.load.plugin_names.empty()) {
-        bool name_matches = false;
-        for (const auto& pn : c.load.plugin_names) {
-          if (pn == m.name) { name_matches = true; break; }
+      std::unordered_set<std::string> declared;
+      for (auto& e : c.manifests) {
+        const auto& m = e.manifest;
+        declared.insert(m.name);
+        if (e.rejected) {
+          rejected_plugin_names.insert(m.name);
+          logger_.warn("plugin rejected [" + m.name + "] in " + c.dll_name +
+                       ": " + e.reject_reason);
+          continue;
         }
-        if (!name_matches) {
-          logger_.warn("manifest name '" + m.name + "' does not match registered plugin(s) [" +
-                       join(c.load.plugin_names, ", ") + "] in " + c.dll_name);
+        // 交叉核对：声明名是否与该 DLL 实际注册的插件名一致
+        if (c.load.success && !c.load.plugin_names.empty()) {
+          bool name_matches = false;
+          for (const auto& pn : c.load.plugin_names) {
+            if (pn == m.name) { name_matches = true; break; }
+          }
+          if (!name_matches) {
+            logger_.warn("manifest name '" + m.name + "' does not match registered plugin(s) [" +
+                         join(c.load.plugin_names, ", ") + "] in " + c.dll_name);
+          }
+        }
+        manifest_by_name[m.name] = m;
+        for (const auto& cap : m.provides) provided.insert(cap);
+      }
+      // 反向核对：DLL 注册了但清单未声明的插件名（仅 warn，不阻断）
+      if (c.load.success && !c.load.plugin_names.empty()) {
+        for (const auto& pn : c.load.plugin_names) {
+          if (!declared.count(pn)) {
+            logger_.warn("registered plugin '" + pn + "' has no manifest entry in " +
+                         c.dll_name + " — loading without manifest metadata");
+          }
         }
       }
-      manifest_by_name[m.name] = m;
-      for (const auto& cap : m.provides) provided.insert(cap);
     }
 
     // ---- 阶段 4：拓扑排序（按 registerFactory 携带的依赖）----
@@ -193,6 +240,7 @@ public:
     // ---- 阶段 5：能力校验 + 按 topo 序初始化 ----
     std::vector<std::string> init_order;
     for (const auto& name : topo.order) {
+      if (rejected_plugin_names.count(name)) continue;   // 多插件清单条目级拒绝
       auto mit = manifest_by_name.find(name);
       if (mit != manifest_by_name.end()) {
         std::vector<std::string> missing;
@@ -329,21 +377,25 @@ static int cmdListPlugins(const std::vector<std::string>& args, ILogger& logger,
   std::cout << "Plugins in " << dir << ":\n";
   bool any = false;
   for (auto& p : jsons) {
-    auto mr = loadPluginManifest(p.string());
+    auto mr = loadPluginManifestFile(p.string());
     if (!mr.ok()) {
       std::cout << "  [invalid manifest] " << p.filename().string()
                 << ": " << mr.error().message << "\n";
       continue;
     }
     any = true;
-    const auto& m = mr.value();
-    std::cout << "  " << m.name << " v" << m.version;
-    if (m.api_version.has_value()) std::cout << " (api " << *m.api_version << ")";
-    if (!m.description.empty()) std::cout << " - " << m.description;
-    std::cout << "\n";
-    if (!m.dependencies.empty()) std::cout << "    depends:  " << join(m.dependencies, ", ") << "\n";
-    if (!m.provides.empty())     std::cout << "    provides: " << join(m.provides, ", ") << "\n";
-    if (!m.requires_.empty())    std::cout << "    requires: " << join(m.requires_, ", ") << "\n";
+    const auto& f = mr.value();
+    const std::string fname = p.filename().string();
+    for (const auto& m : f.plugins) {
+      std::cout << "  " << m.name << " v" << m.version
+                << " (schema " << f.schema_version << ")";
+      if (m.api_version.has_value()) std::cout << " (api " << *m.api_version << ")";
+      if (!m.description.empty()) std::cout << " - " << m.description;
+      std::cout << "  [" << fname << "]\n";
+      if (!m.dependencies.empty()) std::cout << "    depends:  " << join(m.dependencies, ", ") << "\n";
+      if (!m.provides.empty())     std::cout << "    provides: " << join(m.provides, ", ") << "\n";
+      if (!m.requires_.empty())    std::cout << "    requires: " << join(m.requires_, ", ") << "\n";
+    }
   }
   if (!any) std::cout << "  (no plugin manifests found)\n";
   (void)logger;
