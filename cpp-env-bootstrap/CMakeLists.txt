@@ -56,6 +56,7 @@ add_subdirectory(foundation)
 add_library(core SHARED
   core/src/application.cpp
   core/src/cli.cpp
+  core/src/control_server.cpp
   core/src/plugin_loader.cpp
   core/src/stop_token.cpp
 )

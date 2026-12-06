@@ -5,10 +5,12 @@
 #include <core/stop_token.h>
 #include <foundation/plugin.h>
 #include <foundation/plugin_manifest.h>
+#include <foundation/rpc_transport.h>
 #include <foundation/service_registry.h>
 #include <foundation/event_bus.h>
 #include <foundation/log.h>
 #include <foundation/config.h>
+#include "control_server.h"
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
@@ -57,6 +59,20 @@ std::string defaultPluginDir(IConfig& config) {
 #else
   return config.getString("plugin.dir", "plugins");
 #endif
+}
+
+// V3-9 控制通道：run/stop/status 三端共用同一组配置键，保证默认一致。
+std::string controlEndpointName(IConfig& config) {
+  return config.getString("app.control.endpoint", "app-control");
+}
+
+std::string controlPidfilePath(IConfig& config) {
+  std::error_code ec;
+  fs::path tmp = fs::temp_directory_path(ec);
+  if (ec) tmp = ".";
+  const std::string def =
+      (tmp / ("appfw-" + controlEndpointName(config) + ".pid")).string();
+  return config.getString("app.control.pidfile", def);
 }
 
 // 扫描插件目录：匹配 *_plugin.<ext>，读同级清单（不加载 DLL），做版本协商。
@@ -159,6 +175,27 @@ public:
 
   int runLifecycle() {
     logger_.info(std::string("App v") + appVersion() + " (" + gitCommitHash() + ")");
+
+    // ---- 阶段 0：foreground 单实例守卫 + 控制通道（必须在扫描/加载插件之前）----
+    // 已有实例时直接退出 1，此时尚未加载任何插件，无需清理。
+    std::unique_ptr<ControlServer> control;
+    if (foreground_) {
+      if (ControlServer::available()) {
+        control = std::make_unique<ControlServer>(
+            controlEndpointName(config_), controlPidfilePath(config_),
+            appVersion(), gitCommitHash());
+        Error controlError;
+        if (!control->start(controlError)) {
+          logger_.error("control channel start failed: " + controlError.message);
+          return 1;
+        }
+        logger_.info("control channel listening (endpoint '" +
+                     controlEndpointName(config_) + "')");
+      } else {
+        logger_.info("control channel unavailable (built without json support); "
+                     "stop via Ctrl-C / SIGTERM");
+      }
+    }
 
     ServiceRegistry registry;
     registerBuiltinServices(registry);
@@ -308,6 +345,14 @@ public:
     }
     PluginRegistry::instance().setCurrentPlugin("");
 
+    // 控制通道快照：只报告成功 initialize 的插件（与 plugins_ 一致）。
+    if (control) {
+      std::vector<std::string> loadedNames;
+      loadedNames.reserve(plugins_.size());
+      for (const auto& p : plugins_) loadedNames.push_back(p->info().name);
+      control->setPlugins(std::move(loadedNames));
+    }
+
     if (auto* bus = registry.getService<EventBus>()) {
       bus->publish("app.ready", "started");
       bus->flush();
@@ -407,6 +452,65 @@ static int cmdListPlugins(const std::vector<std::string>& args, ILogger& logger,
 #endif
 }
 
+// V3-9: 跨进程控制。连接失败（无实例）打印 no running instance 返回 0（幂等）；
+// 连接成功但调用失败属异常 → 打印错误返回 1；桩构建降级返回 2。
+static int cmdStop(const std::vector<std::string>& args, ILogger& logger, IConfig& config) {
+  (void)args; (void)logger;
+#ifndef APPFW_HAS_NLOHMANN
+  (void)config;
+  std::cout << "control channel unavailable (built without json support)\n";
+  return 2;
+#else
+  Error err;
+  auto client = createRpcClient(rpcEndpoint(controlEndpointName(config)), err);
+  if (!client) {
+    std::cout << "no running instance\n";
+    return 0;
+  }
+  auto res = client->call("app.stop", nullptr);
+  client->close();
+  if (!res.ok()) {
+    std::cout << "stop failed: " << res.error().message << "\n";
+    return 1;
+  }
+  std::cout << "stopped instance pid " << res.value()["pid"].get<long long>() << "\n";
+  return 0;
+#endif
+}
+
+static int cmdStatus(const std::vector<std::string>& args, ILogger& logger, IConfig& config) {
+  (void)args; (void)logger;
+#ifndef APPFW_HAS_NLOHMANN
+  (void)config;
+  std::cout << "control channel unavailable (built without json support)\n";
+  return 2;
+#else
+  Error err;
+  auto client = createRpcClient(rpcEndpoint(controlEndpointName(config)), err);
+  if (!client) {
+    std::cout << "no running instance\n";
+    return 0;
+  }
+  auto res = client->call("app.status", nullptr);
+  client->close();
+  if (!res.ok()) {
+    std::cout << "status failed: " << res.error().message << "\n";
+    return 1;
+  }
+  const auto& j = res.value();
+  std::cout << "pid: " << j["pid"].get<long long>() << "\n";
+  std::cout << "version: " << j["version"].get<std::string>()
+            << " (" << j["commit"].get<std::string>() << ")\n";
+  std::cout << "started_at: " << j["started_at"].get<std::string>() << "\n";
+  std::cout << "plugins:";
+  for (const auto& p : j["plugins"]) {
+    std::cout << " " << p.get<std::string>();
+  }
+  std::cout << "\n";
+  return 0;
+#endif
+}
+
 int runApplication(int argc, char** argv, appfw::ILogger& logger, appfw::IConfig& config) {
   CliApp cli;
   cli.registerCommand("run", "run the application (default; --foreground/-f to block until stop)",
@@ -427,6 +531,14 @@ int runApplication(int argc, char** argv, appfw::ILogger& logger, appfw::IConfig
   cli.registerCommand("list-plugins", "list plugin manifests without loading DLLs",
     [&](const std::vector<std::string>& a, ILogger& l) {
       return cmdListPlugins(a, l, config);
+    });
+  cli.registerCommand("stop", "request graceful stop of a running foreground instance",
+    [&](const std::vector<std::string>& a, ILogger& l) {
+      return cmdStop(a, l, config);
+    });
+  cli.registerCommand("status", "query a running foreground instance (pid/version/plugins)",
+    [&](const std::vector<std::string>& a, ILogger& l) {
+      return cmdStatus(a, l, config);
     });
   return cli.run(argc, argv, logger);
 }

@@ -250,6 +250,17 @@ if(APPFW_USE_NLOHMANN)
   appfw_gtest(test_rpc_e2e e2e)
 endif()
 
+# V3-9: 控制通道集成测试。ControlServer 是 core 内部组件（core 为隐藏可见性
+# 共享库，符号不导出），故测试直接编译 control_server.cpp 源；requestStop 等
+# 进程级停止标志由 core.dll 导出，链接 core::core 取得同一标志。
+if(APPFW_USE_NLOHMANN)
+  add_executable(test_control test_control.cpp ../core/src/control_server.cpp)
+  target_include_directories(test_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../core/src)
+  target_link_libraries(test_control PRIVATE
+    core::core foundation::foundation project_options project_sanitizers GTest::gtest_main)
+  appfw_gtest(test_control integration)
+endif()
+
 # V3-6: 真实 app.exe 子进程端到端 —— 用 runProcess 拉起 app.exe，
 # 验证 CLI 分发 / 插件加载 / 退出码 / v1 清单拒绝（清单解析 + 真实插件均需开启）。
 if(APPFW_USE_NLOHMANN AND BUILD_PLUGIN_NETWORK)

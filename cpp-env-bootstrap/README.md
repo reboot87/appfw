@@ -154,9 +154,17 @@ bool initialize(const appfw::PluginContext& ctx) override {
 
 `withContext()` 派生带上下文的子 logger，替代全局 `setContext()`，没有跨场景污染的全局状态。模块内部若觉得层层传 logger 太啰嗦，可用 `appfw::ScopedLogger` + `logInfo()` / `logError()`；边界处仍然显式注入。
 
-**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件 DLL 可在同级放置 `<name>_plugin.json` 清单，宿主在 `LoadLibrary` 前读取。清单有两种形态（二选一）：**单对象**（一个 DLL 一个插件，现状）或 `{"schema_version":1,"plugins":[...]}` **数组**（一个 DLL 多个插件，V3-8）。每个条目 `name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`。`schema_version` 缺省视为 1，当前仅支持 1；显式非整数或更高版本 → 该 DLL 拒绝加载（避免用旧语义误读新格式）。声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝：单条目清单拒绝整个 DLL，多条目清单只拒绝该条目、同 DLL 其余插件照常（V3-8）。所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖；**一个 DLL 注册多个插件**用 `PLUGIN_ENTRY_BEGIN()` / `PLUGIN_ENTRY_ADD(Class,"name","ver",deps...)` / `PLUGIN_ENTRY_END()`（V3-8，与 `PLUGIN_REGISTER` 互斥）。宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 与 destroy 均逆序）。`list-plugins` 只读清单、不加载 DLL，输出每条目的 `(schema N)` 与来源文件。当前 `kPluginApiVersion = 2`（V3-5 给 `IPlugin` 增加了 `destroy()` 虚函数，vtable 布局变化，旧 v1 插件会被版本协商拒绝）。
+**CLI 子命令与外部插件清单**：`app` 入口支持子命令 `run`（默认）、`version`、`list-plugins`、`stop`、`status`、`help`；未知命令打印帮助并以退出码 2 结束。每个插件 DLL 可在同级放置 `<name>_plugin.json` 清单，宿主在 `LoadLibrary` 前读取。清单有两种形态（二选一）：**单对象**（一个 DLL 一个插件，现状）或 `{"schema_version":1,"plugins":[...]}` **数组**（一个 DLL 多个插件，V3-8）。每个条目 `name`/`version` 必填，可选 `api_version`/`description`/`dependencies`/`provides`/`requires`。`schema_version` 缺省视为 1，当前仅支持 1；显式非整数或更高版本 → 该 DLL 拒绝加载（避免用旧语义误读新格式）。声明的 `api_version` 与宿主 `kPluginApiVersion` 不一致则拒绝：单条目清单拒绝整个 DLL，多条目清单只拒绝该条目、同 DLL 其余插件照常（V3-8）。所有插件的 `provides` 汇总为全局能力集，`requires` 未满足的插件跳过（能力协议）。`PLUGIN_REGISTER(Class, "name", "ver", dep1, dep2...)` 在注册时携带依赖；**一个 DLL 注册多个插件**用 `PLUGIN_ENTRY_BEGIN()` / `PLUGIN_ENTRY_ADD(Class,"name","ver",deps...)` / `PLUGIN_ENTRY_END()`（V3-8，与 `PLUGIN_REGISTER` 互斥）。宿主据此拓扑排序初始化顺序（被依赖方先初始化，shutdown 与 destroy 均逆序）。`list-plugins` 只读清单、不加载 DLL，输出每条目的 `(schema N)` 与来源文件。当前 `kPluginApiVersion = 2`（V3-5 给 `IPlugin` 增加了 `destroy()` 虚函数，vtable 布局变化，旧 v1 插件会被版本协商拒绝）。
 
 **插件生命周期（V3-5）**：`initialize → 运行 → shutdown → destroy → 析构`。`destroy()` 在 `shutdown()` 之后、插件对象析构之前、DLL 仍在内存时调用（逆序），用于释放在 `initialize` 中获取、不宜在 `shutdown` 释放的资源；宿主保证对每个成功创建的插件恰好调用一次 `destroy()`（含初始化失败回滚路径）。`run`（默认）跑完生命周期立即退出；`app run --foreground` / `app run -f`（或配置 `app.foreground=true`）会在发布 `app.ready` 后阻塞，直到收到 Ctrl-C / SIGTERM（Windows 还含控制台关闭/中断事件）触发优雅停止：依次执行 shutdown → destroy → 析构，退出码 0。停止请求通过进程级 `appfw::requestStop()` 原子标志传播，信号处理器只做原子写，保持异步信号安全。
+
+**跨进程控制通道（V3-9）**：`app run --foreground` 在扫描/加载插件之前启动控制通道——先对 pidfile 加独占文件锁（Windows 禁止共享句柄 / POSIX `flock LOCK_EX|LOCK_NB`），再复用 RPC 传输层（命名管道 / Unix 套接字）挂出两个内置方法。`app stop` 连接运行中实例调用 `app.stop`：对端仅执行 `requestStop()`，前台轮询退出后走与 Ctrl-C 完全一致的 shutdown → destroy 路径并退出 0，`stop` 打印 `stopped instance pid <pid>` 返回 0。`app status` 调用 `app.status`，打印 `pid` / `version (commit)` / `started_at` / `plugins`（仅含成功 initialize 的插件）。无运行实例时两者均打印 `no running instance` 并返回 0（幂等、脚本友好）；连接成功但调用失败返回 1；桩构建（`APPFW_USE_NLOHMANN=OFF`）下控制通道不可用，`stop`/`status` 提示后返回 2，`run --foreground` 仍可用 Ctrl-C / SIGTERM 停止。**单实例守卫**：pidfile 锁被占用时第二个 `run --foreground` 打印 `already running` 并退出 1，不加载任何插件（Windows 命名管道允许同名多实例，端点绑定无法充当守卫，故用 pidfile 文件锁）；上次崩溃残留的 pidfile 无进程持有锁，下次启动自动覆盖回收；正常退出时删除 pidfile。配置键：`app.control.endpoint`（逻辑端点名，缺省 `app-control`）、`app.control.pidfile`（缺省 `<tmp>/appfw-<endpoint>.pid`），`run`/`stop`/`status` 三端共用。
+
+```bash
+app.exe run --foreground        # 终端 1：前台运行（挂控制通道）
+app.exe status                  # 终端 2：pid / version (commit) / started_at / plugins
+app.exe stop                    # 终端 2：优雅停止，前台退出 0
+```
 
 ### 2.2 构建产物
 
@@ -212,8 +220,9 @@ ctest --test-dir build --output-on-failure
 - `test_plugin_multi.cpp` + `fake_plugins/multi_plugin` + `tests/multi_plugin.json`（V3-8）：一 DLL 多插件端到端——`multi_plugin.dll` 用 `PLUGIN_ENTRY_BEGIN/ADD/END` 注册 multi_a/multi_b（multi_b 依赖 multi_a），配 `plugins` 数组清单，断言两条目均初始化、multi_a 先于 multi_b、shutdown/destroy 逆序；并验证清单中某条目 `api_version` 不匹配时只跳过该条目、其余照常
 - `test_plugin_destroy.cpp`：foreground 运行中由独立线程触发 `requestStop()`，断言完整 init→shutdown→destroy 生命周期、逆序 destroy、退出码 0（V3-5）
 - `test_stop_token.cpp`：`requestStop()`/`isStopRequested()`/`resetStopForTesting()` 语义与 `installStopSignalHandler()` 幂等性（V3-5）
-- `test_app_e2e.cpp`（V3-6，`e2e`）：用 `runProcess` 拉起真实 `app.exe` 子进程，验证 `version` 输出 `Plugin API version: 2`、`list-plugins` 列出 `network (api 2)`、`run` 走完加载→就绪→shutdown→destroy 全链路并退出 0、`api_version:1` 清单被拒绝、未知命令退出码 2；`list-plugins` 展示一个文件多条目与 `(schema 1)`（V3-8）
+- `test_app_e2e.cpp`（V3-6，`e2e`）：用 `runProcess` 拉起真实 `app.exe` 子进程，验证 `version` 输出 `Plugin API version: 2`、`list-plugins` 列出 `network (api 2)`、`run` 走完加载→就绪→shutdown→destroy 全链路并退出 0、`api_version:1` 清单被拒绝、未知命令退出码 2；`list-plugins` 展示一个文件多条目与 `(schema 1)`（V3-8）；V3-9 跨进程控制——`run --foreground` 就绪后经独立 `app.exe status`/`stop` 子进程验证快照（pid/plugins）、优雅停止（前台退出 0、shutdown/destroy 完整、pidfile 清理）、第二个 foreground 实例被拒（退出 1、`already running`、不加载插件）、无实例时 `status`/`stop` 返回 0 且提示 `no running instance`
 - `test_rpc_e2e.cpp` + `rpc_probe.cpp`（V3-6，`e2e`）：真实跨进程 RPC——`rpc_probe server` 跑在独立 OS 进程（命名管道 / Unix socket），测试进程做 client，断言 `add{a,b}` 跨进程往返结果，再 `call("quit")` 让 server 优雅退出并断言退出码 0（区别于 `test_rpc_transport` 的同进程双端点）
+- `test_control.cpp`（V3-9，`integration`）：`ControlServer`（core 内部组件，core 为隐藏可见性共享库、符号不导出，测试直接编译其源文件）+ 真实平台 RPC 客户端——`app.status` 快照字段（pid/version/commit/started_at/plugins）、`setPlugins` 后快照更新、`app.stop` 置位进程级停止标志并返回 `stopped/pid`、同 pidfile 第二实例拒绝、stale pidfile 回收、`stop()` 清理 pidfile
 - `bench/bench_event_bus.cpp`（`benchmark`）：EventBus publish / flush / 多 handler / 多 topic / 并发 publish / handler work
 - `bench/bench_ttl_cache.cpp`（`benchmark`）：TTL-LRU 命中 / 未命中 / 容量淘汰 / 过期清除 / 读写混合扫参
 - `bench/bench_task_queue.cpp`（`benchmark`）：TaskQueue push/pop 与批量吞吐、ThreadPool submit 往返与批量等待
